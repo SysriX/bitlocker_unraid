@@ -21,6 +21,10 @@ https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/bitlocker-usb.plg
 
 Or copy `bitlocker-usb.plg` to the flash drive and install `/boot/bitlocker-usb.plg` from the same dialog.
 
+If the field empties but no install window opens, Unraid is still checking the installed plugins for updates (it starts no install while a `plugin` process runs). Wait until the *Installed Plugins* list has finished loading, then try again.
+
+Tested on Unraid 7.2.4 (cryptsetup 2.8.1).
+
 ## Krusader access
 
 Mounts happen after the container has started, so the container has to see them through mount propagation:
