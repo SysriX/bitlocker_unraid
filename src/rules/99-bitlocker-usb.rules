@@ -1,0 +1,3 @@
+# BitLocker USB for Unraid - report BitLocker volumes being plugged in or pulled.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="BitLocker", RUN+="/usr/local/emhttp/plugins/bitlocker-usb/scripts/udev_event add %k"
+ACTION=="remove", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="BitLocker", RUN+="/usr/local/emhttp/plugins/bitlocker-usb/scripts/udev_event remove %k"

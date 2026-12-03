@@ -1,0 +1,200 @@
+Menu="Main:9"
+Title="BitLocker-Laufwerke"
+Tag="lock"
+Markdown="false"
+---
+<style>
+#blu-table{width:100%;border-collapse:collapse;margin:6px 0 4px}
+#blu-table th{text-align:left;padding:6px 8px;font-weight:600;border-bottom:1px solid rgba(128,128,128,.45);white-space:nowrap}
+#blu-table td{padding:6px 8px;border-bottom:1px solid rgba(128,128,128,.2);vertical-align:middle}
+#blu-table .blu-sub{opacity:.75;font-size:.9em}
+#blu-table .blu-act{white-space:nowrap}
+#blu-table .blu-act input[type=password]{width:250px;margin:0 6px 0 0;display:inline-block}
+#blu-table .blu-act label{margin:0 8px 0 0;white-space:nowrap}
+#blu-table .blu-act button{margin:2px 6px 2px 0}
+.blu-state{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.9em;border:1px solid currentColor}
+.blu-locked{color:#e2a03f}.blu-unlocked{color:#3fa4e2}.blu-mounted{color:#4caf50}.blu-orphan{color:#e05555}
+.blu-bar{width:120px;height:8px;border-radius:4px;background:rgba(128,128,128,.25);overflow:hidden;display:inline-block;vertical-align:middle;margin-right:6px}
+.blu-bar span{display:block;height:100%;background:#4caf50}
+#blu-msg{margin:6px 0;padding:6px 10px;border-radius:4px;display:none}
+#blu-msg.ok{display:block;background:rgba(76,175,80,.15);border:1px solid rgba(76,175,80,.6)}
+#blu-msg.err{display:block;background:rgba(224,85,85,.15);border:1px solid rgba(224,85,85,.6)}
+#blu-hint{opacity:.8;font-size:.9em;margin:4px 0 10px}
+#blu-hint code{font-size:1em}
+</style>
+
+<div id="blu-msg"></div>
+<table id="blu-table">
+  <thead><tr><th>Gerät</th><th>Größe</th><th>Status</th><th>Pfad</th><th>Belegt</th><th>Aktion</th></tr></thead>
+  <tbody id="blu-body"><tr><td colspan="6">Suche nach BitLocker-Laufwerken …</td></tr></tbody>
+</table>
+<div id="blu-hint">
+  Entsperrte Laufwerke liegen unter <code>/mnt/disks/&lt;Name&gt;</code>.
+  Für Krusader im Container einen Pfad <code>/disks</code> → <code>/mnt/disks/</code> mit Zugriffsmodus
+  <b>RW/Slave</b> anlegen (bzw. <b>Read Only/Slave</b>).
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var URL = '/plugins/bitlocker-usb/include/action.php';
+  var body = document.getElementById('blu-body');
+  var msgBox = document.getElementById('blu-msg');
+  var lastSig = '';
+  var busy = false;
+
+  function el(tag, attrs, children) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') n.textContent = attrs[k];
+      else if (k === 'className') n.className = attrs[k];
+      else n.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { if (c) n.appendChild(c); });
+    return n;
+  }
+
+  function size(bytes) {
+    if (bytes === null || bytes === undefined || bytes <= 0) return '–';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0, v = bytes;
+    while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+    return v.toFixed(v >= 100 || i === 0 ? 0 : 1).replace('.', ',') + ' ' + u[i];
+  }
+
+  function message(text, ok) {
+    msgBox.textContent = text;
+    msgBox.className = ok ? 'ok' : 'err';
+    if (ok) setTimeout(function () { if (msgBox.textContent === text) msgBox.className = ''; }, 8000);
+  }
+
+  function post(data, done) {
+    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Leere Antwort.' }); })
+      .fail(function (x) { done({ ok: false, error: 'Anfrage fehlgeschlagen (' + x.status + ').' }); });
+  }
+
+  function act(btn, data, confirmText) {
+    if (confirmText && !confirm(confirmText)) return;
+    busy = true;
+    var row = btn.closest('tr');
+    row.querySelectorAll('button,input').forEach(function (b) { b.disabled = true; });
+    var label = btn.textContent;
+    btn.textContent = 'Bitte warten …';
+    post(data, function (r) {
+      busy = false;
+      if (r.ok) {
+        message(r.message || 'Erledigt.', true);
+      } else if (r.busy && !data.force) {
+        btn.textContent = label;
+        row.querySelectorAll('button,input').forEach(function (b) { b.disabled = false; });
+        if (confirm(r.error + '\n\nTrotzdem trennen? Laufende Kopiervorgänge brechen ab.')) {
+          data.force = 1;
+          act(btn, data);
+        }
+        return;
+      } else {
+        message(r.error || 'Unbekannter Fehler.', false);
+      }
+      lastSig = '';
+      refresh();
+    });
+  }
+
+  function stateBadge(d) {
+    var map = {
+      locked: ['Gesperrt', 'blu-locked'],
+      unlocked: ['Entsperrt', 'blu-unlocked'],
+      mounted: [d.readonly ? 'Eingehängt (nur lesen)' : 'Eingehängt (lesen/schreiben)', 'blu-mounted'],
+      orphan: ['Abgezogen, nicht gesperrt', 'blu-orphan']
+    }[d.state] || [d.state, ''];
+    return el('span', { className: 'blu-state ' + map[1], text: map[0] });
+  }
+
+  function usage(d) {
+    if (d.total === null || d.total === undefined) return document.createTextNode('–');
+    var pct = d.total > 0 ? Math.round(d.used * 100 / d.total) : 0;
+    var bar = el('span', { className: 'blu-bar' }, [el('span', { style: 'width:' + pct + '%' })]);
+    return el('span', {}, [bar, document.createTextNode(size(d.used) + ' / ' + size(d.total))]);
+  }
+
+  function actions(d) {
+    var cell = el('td', { className: 'blu-act' });
+    var base = { dev: d.dev };
+    function button(text, data, confirmText) {
+      var b = el('button', { type: 'button', text: text });
+      b.addEventListener('click', function () { act(b, $.extend({}, base, data), confirmText); });
+      return b;
+    }
+
+    if (d.state === 'locked') {
+      var pw = el('input', { type: 'password', placeholder: 'Passwort oder Wiederherstellungsschlüssel', autocomplete: 'off', 'data-dev': d.dev });
+      var ro = el('input', { type: 'checkbox', checked: 'checked' });
+      var open = el('button', { type: 'button', text: 'Entsperren' });
+      var go = function () { act(open, { action: 'open', dev: d.dev, secret: pw.value.trim(), readonly: ro.checked ? 1 : 0 }); };
+      open.addEventListener('click', go);
+      pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      cell.appendChild(pw);
+      cell.appendChild(el('label', {}, [ro, document.createTextNode(' nur lesen')]));
+      cell.appendChild(open);
+    } else if (d.state === 'unlocked') {
+      cell.appendChild(button('Einhängen', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
+      cell.appendChild(button('Sperren', { action: 'lock' }));
+    } else if (d.state === 'mounted') {
+      cell.appendChild(button('Trennen', { action: 'lock' }));
+      if (d.tran === 'usb') cell.appendChild(button('Trennen & auswerfen', { action: 'eject' }));
+    } else if (d.state === 'orphan') {
+      cell.appendChild(button('Aufräumen', { action: 'lock', force: 1 }));
+    }
+    return cell;
+  }
+
+  function render(r) {
+    if (!r.ok) { message(r.error || 'Liste konnte nicht geladen werden.', false); return; }
+    if (r.meta && !r.meta.supported) {
+      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' kann kein BitLocker (ab 2.3 nötig). Bitte Unraid aktualisieren.', false);
+    }
+    body.innerHTML = '';
+    if (!r.devices.length) {
+      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'Kein BitLocker-Laufwerk angeschlossen.' })]));
+      return;
+    }
+    r.devices.forEach(function (d) {
+      var info = [d.dev, d.tran ? d.tran.toUpperCase() : '', d.serial].filter(Boolean).join(' · ');
+      var name = el('td', {}, [
+        el('div', { text: d.label ? d.model + ' – ' + d.label : d.model }),
+        el('div', { className: 'blu-sub', text: info })
+      ]);
+      var path = d.mountpoint ? el('code', { text: d.mountpoint }) : document.createTextNode('–');
+      body.appendChild(el('tr', {}, [
+        name,
+        el('td', { text: size(d.size) }),
+        el('td', {}, [stateBadge(d)]),
+        el('td', {}, [path]),
+        el('td', {}, [usage(d)]),
+        actions(d)
+      ]));
+    });
+  }
+
+  function typing() {
+    var inputs = body.querySelectorAll('input[type=password]');
+    for (var i = 0; i < inputs.length; i++) {
+      if (inputs[i].value !== '' || inputs[i] === document.activeElement) return true;
+    }
+    return false;
+  }
+
+  function refresh() {
+    if (busy) return;
+    post({ action: 'list' }, function (r) {
+      var sig = JSON.stringify(r);
+      if (sig === lastSig) return;
+      if (lastSig !== '' && typing()) return;
+      lastSig = sig;
+      render(r);
+    });
+  }
+
+  refresh();
+  setInterval(function () { if (!document.hidden) refresh(); }, 4000);
+})();
+</script>

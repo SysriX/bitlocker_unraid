@@ -1,0 +1,20 @@
+#!/bin/bash
+# BitLocker USB for Unraid - called by udev; must return immediately,
+# so the real work is handed to a detached background job.
+action="$1"
+dev="$2"
+cli=/usr/local/emhttp/plugins/bitlocker-usb/scripts/cli.php
+
+[[ "$dev" =~ ^[a-z0-9]+$ ]] || exit 0
+case "$action" in
+  add) job="added" ;;
+  remove) job="removed" ;;
+  *) exit 0 ;;
+esac
+
+run="sleep 2; /usr/bin/php $cli $job $dev"
+if command -v at >/dev/null 2>&1; then
+  echo "$run" | at -M now >/dev/null 2>&1 && exit 0
+fi
+setsid /bin/bash -c "$run" </dev/null >/dev/null 2>&1 &
+exit 0

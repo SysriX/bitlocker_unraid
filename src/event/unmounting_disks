@@ -1,0 +1,4 @@
+#!/bin/bash
+# BitLocker USB for Unraid - lock all BitLocker volumes before the array
+# stops or the server shuts down (Docker is already stopped at this point).
+/usr/bin/php /usr/local/emhttp/plugins/bitlocker-usb/scripts/cli.php lock-all

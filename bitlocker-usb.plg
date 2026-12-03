@@ -1,0 +1,877 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name      "bitlocker-usb">
+<!ENTITY author    "SysriX">
+<!ENTITY version   "2026.12.03">
+<!ENTITY launch    "Main">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/bitlocker-usb.plg">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0">
+
+<CHANGES>
+###2026.12.03
+- First release: detect BitLocker USB disks, unlock with password or recovery key, mount below /mnt/disks (read-only by default), lock and eject from the Main page
+- Notification when a BitLocker disk is plugged in, automatic clean-up when it is pulled without locking
+- All volumes are locked when the array stops or the server shuts down
+</CHANGES>
+
+<!-- Remove files of an older version first -->
+<FILE Run="/bin/bash">
+<INLINE>
+rm -rf /usr/local/emhttp/plugins/bitlocker-usb
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/BitLockerDrives.page" Mode="0644">
+<INLINE>
+<![CDATA[
+Menu="Main:9"
+Title="BitLocker-Laufwerke"
+Tag="lock"
+Markdown="false"
+---
+<style>
+#blu-table{width:100%;border-collapse:collapse;margin:6px 0 4px}
+#blu-table th{text-align:left;padding:6px 8px;font-weight:600;border-bottom:1px solid rgba(128,128,128,.45);white-space:nowrap}
+#blu-table td{padding:6px 8px;border-bottom:1px solid rgba(128,128,128,.2);vertical-align:middle}
+#blu-table .blu-sub{opacity:.75;font-size:.9em}
+#blu-table .blu-act{white-space:nowrap}
+#blu-table .blu-act input[type=password]{width:250px;margin:0 6px 0 0;display:inline-block}
+#blu-table .blu-act label{margin:0 8px 0 0;white-space:nowrap}
+#blu-table .blu-act button{margin:2px 6px 2px 0}
+.blu-state{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.9em;border:1px solid currentColor}
+.blu-locked{color:#e2a03f}.blu-unlocked{color:#3fa4e2}.blu-mounted{color:#4caf50}.blu-orphan{color:#e05555}
+.blu-bar{width:120px;height:8px;border-radius:4px;background:rgba(128,128,128,.25);overflow:hidden;display:inline-block;vertical-align:middle;margin-right:6px}
+.blu-bar span{display:block;height:100%;background:#4caf50}
+#blu-msg{margin:6px 0;padding:6px 10px;border-radius:4px;display:none}
+#blu-msg.ok{display:block;background:rgba(76,175,80,.15);border:1px solid rgba(76,175,80,.6)}
+#blu-msg.err{display:block;background:rgba(224,85,85,.15);border:1px solid rgba(224,85,85,.6)}
+#blu-hint{opacity:.8;font-size:.9em;margin:4px 0 10px}
+#blu-hint code{font-size:1em}
+</style>
+
+<div id="blu-msg"></div>
+<table id="blu-table">
+  <thead><tr><th>Gerät</th><th>Größe</th><th>Status</th><th>Pfad</th><th>Belegt</th><th>Aktion</th></tr></thead>
+  <tbody id="blu-body"><tr><td colspan="6">Suche nach BitLocker-Laufwerken …</td></tr></tbody>
+</table>
+<div id="blu-hint">
+  Entsperrte Laufwerke liegen unter <code>/mnt/disks/&lt;Name&gt;</code>.
+  Für Krusader im Container einen Pfad <code>/disks</code> → <code>/mnt/disks/</code> mit Zugriffsmodus
+  <b>RW/Slave</b> anlegen (bzw. <b>Read Only/Slave</b>).
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var URL = '/plugins/bitlocker-usb/include/action.php';
+  var body = document.getElementById('blu-body');
+  var msgBox = document.getElementById('blu-msg');
+  var lastSig = '';
+  var busy = false;
+
+  function el(tag, attrs, children) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') n.textContent = attrs[k];
+      else if (k === 'className') n.className = attrs[k];
+      else n.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { if (c) n.appendChild(c); });
+    return n;
+  }
+
+  function size(bytes) {
+    if (bytes === null || bytes === undefined || bytes <= 0) return '–';
+    var u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0, v = bytes;
+    while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+    return v.toFixed(v >= 100 || i === 0 ? 0 : 1).replace('.', ',') + ' ' + u[i];
+  }
+
+  function message(text, ok) {
+    msgBox.textContent = text;
+    msgBox.className = ok ? 'ok' : 'err';
+    if (ok) setTimeout(function () { if (msgBox.textContent === text) msgBox.className = ''; }, 8000);
+  }
+
+  function post(data, done) {
+    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Leere Antwort.' }); })
+      .fail(function (x) { done({ ok: false, error: 'Anfrage fehlgeschlagen (' + x.status + ').' }); });
+  }
+
+  function act(btn, data, confirmText) {
+    if (confirmText && !confirm(confirmText)) return;
+    busy = true;
+    var row = btn.closest('tr');
+    row.querySelectorAll('button,input').forEach(function (b) { b.disabled = true; });
+    var label = btn.textContent;
+    btn.textContent = 'Bitte warten …';
+    post(data, function (r) {
+      busy = false;
+      if (r.ok) {
+        message(r.message || 'Erledigt.', true);
+      } else if (r.busy && !data.force) {
+        btn.textContent = label;
+        row.querySelectorAll('button,input').forEach(function (b) { b.disabled = false; });
+        if (confirm(r.error + '\n\nTrotzdem trennen? Laufende Kopiervorgänge brechen ab.')) {
+          data.force = 1;
+          act(btn, data);
+        }
+        return;
+      } else {
+        message(r.error || 'Unbekannter Fehler.', false);
+      }
+      lastSig = '';
+      refresh();
+    });
+  }
+
+  function stateBadge(d) {
+    var map = {
+      locked: ['Gesperrt', 'blu-locked'],
+      unlocked: ['Entsperrt', 'blu-unlocked'],
+      mounted: [d.readonly ? 'Eingehängt (nur lesen)' : 'Eingehängt (lesen/schreiben)', 'blu-mounted'],
+      orphan: ['Abgezogen, nicht gesperrt', 'blu-orphan']
+    }[d.state] || [d.state, ''];
+    return el('span', { className: 'blu-state ' + map[1], text: map[0] });
+  }
+
+  function usage(d) {
+    if (d.total === null || d.total === undefined) return document.createTextNode('–');
+    var pct = d.total > 0 ? Math.round(d.used * 100 / d.total) : 0;
+    var bar = el('span', { className: 'blu-bar' }, [el('span', { style: 'width:' + pct + '%' })]);
+    return el('span', {}, [bar, document.createTextNode(size(d.used) + ' / ' + size(d.total))]);
+  }
+
+  function actions(d) {
+    var cell = el('td', { className: 'blu-act' });
+    var base = { dev: d.dev };
+    function button(text, data, confirmText) {
+      var b = el('button', { type: 'button', text: text });
+      b.addEventListener('click', function () { act(b, $.extend({}, base, data), confirmText); });
+      return b;
+    }
+
+    if (d.state === 'locked') {
+      var pw = el('input', { type: 'password', placeholder: 'Passwort oder Wiederherstellungsschlüssel', autocomplete: 'off', 'data-dev': d.dev });
+      var ro = el('input', { type: 'checkbox', checked: 'checked' });
+      var open = el('button', { type: 'button', text: 'Entsperren' });
+      var go = function () { act(open, { action: 'open', dev: d.dev, secret: pw.value.trim(), readonly: ro.checked ? 1 : 0 }); };
+      open.addEventListener('click', go);
+      pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      cell.appendChild(pw);
+      cell.appendChild(el('label', {}, [ro, document.createTextNode(' nur lesen')]));
+      cell.appendChild(open);
+    } else if (d.state === 'unlocked') {
+      cell.appendChild(button('Einhängen', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
+      cell.appendChild(button('Sperren', { action: 'lock' }));
+    } else if (d.state === 'mounted') {
+      cell.appendChild(button('Trennen', { action: 'lock' }));
+      if (d.tran === 'usb') cell.appendChild(button('Trennen & auswerfen', { action: 'eject' }));
+    } else if (d.state === 'orphan') {
+      cell.appendChild(button('Aufräumen', { action: 'lock', force: 1 }));
+    }
+    return cell;
+  }
+
+  function render(r) {
+    if (!r.ok) { message(r.error || 'Liste konnte nicht geladen werden.', false); return; }
+    if (r.meta && !r.meta.supported) {
+      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' kann kein BitLocker (ab 2.3 nötig). Bitte Unraid aktualisieren.', false);
+    }
+    body.innerHTML = '';
+    if (!r.devices.length) {
+      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'Kein BitLocker-Laufwerk angeschlossen.' })]));
+      return;
+    }
+    r.devices.forEach(function (d) {
+      var info = [d.dev, d.tran ? d.tran.toUpperCase() : '', d.serial].filter(Boolean).join(' · ');
+      var name = el('td', {}, [
+        el('div', { text: d.label ? d.model + ' – ' + d.label : d.model }),
+        el('div', { className: 'blu-sub', text: info })
+      ]);
+      var path = d.mountpoint ? el('code', { text: d.mountpoint }) : document.createTextNode('–');
+      body.appendChild(el('tr', {}, [
+        name,
+        el('td', { text: size(d.size) }),
+        el('td', {}, [stateBadge(d)]),
+        el('td', {}, [path]),
+        el('td', {}, [usage(d)]),
+        actions(d)
+      ]));
+    });
+  }
+
+  function typing() {
+    var inputs = body.querySelectorAll('input[type=password]');
+    for (var i = 0; i < inputs.length; i++) {
+      if (inputs[i].value !== '' || inputs[i] === document.activeElement) return true;
+    }
+    return false;
+  }
+
+  function refresh() {
+    if (busy) return;
+    post({ action: 'list' }, function (r) {
+      var sig = JSON.stringify(r);
+      if (sig === lastSig) return;
+      if (lastSig !== '' && typing()) return;
+      lastSig = sig;
+      render(r);
+    });
+  }
+
+  refresh();
+  setInterval(function () { if (!document.hidden) refresh(); }, 4000);
+})();
+</script>
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/include/lib.php" Mode="0644">
+<INLINE>
+<![CDATA[
+<?php
+/*
+ * BitLocker USB for Unraid - shared helpers.
+ * Unlocks BitLocker volumes with cryptsetup (type bitlk) and mounts the
+ * inner file system below /mnt/disks so containers (e.g. Krusader) can use it.
+ */
+
+const BLU_NAME       = 'bitlocker-usb';
+const BLU_PREFIX     = 'bitlk_';
+const BLU_MOUNT_ROOT = '/mnt/disks';
+const BLU_UID        = 99;   // nobody
+const BLU_GID        = 100;  // users
+const BLU_LOCKFILE   = '/var/run/bitlocker-usb.lock';
+const BLU_NOTIFY     = '/usr/local/emhttp/webGui/scripts/notify';
+
+/** Run a command, optionally feeding stdin. Returns [exitCode, stdout, stderr]. */
+function blu_run(string $cmd, ?string $stdin = null): array
+{
+    $spec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $proc = proc_open($cmd, $spec, $pipes);
+    if (!is_resource($proc)) {
+        return [127, '', 'proc_open failed'];
+    }
+    if ($stdin !== null) {
+        fwrite($pipes[0], $stdin);
+    }
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[2]);
+    $rc = proc_close($proc);
+    return [$rc, trim((string)$out), trim((string)$err)];
+}
+
+function blu_log(string $msg): void
+{
+    openlog(BLU_NAME, LOG_PID, LOG_USER);
+    syslog(LOG_INFO, $msg);
+    closelog();
+}
+
+function blu_notify(string $subject, string $text, string $level = 'normal'): void
+{
+    if (!is_executable(BLU_NOTIFY)) {
+        return;
+    }
+    blu_run(BLU_NOTIFY . ' -e ' . escapeshellarg('BitLocker USB')
+        . ' -s ' . escapeshellarg($subject)
+        . ' -d ' . escapeshellarg($text)
+        . ' -i ' . escapeshellarg($level)
+        . ' -l /Main');
+}
+
+/** Only kernel block device names are accepted (sdb1, nvme0n1p2, mmcblk0p1 ...). */
+function blu_valid_dev(string $dev): bool
+{
+    return (bool)preg_match('/^(sd[a-z]{1,3}[0-9]{0,3}|nvme[0-9]{1,2}n[0-9]{1,2}(p[0-9]{1,3})?|mmcblk[0-9]{1,2}(p[0-9]{1,3})?)$/', $dev);
+}
+
+function blu_need_dev(string $dev): void
+{
+    if (!blu_valid_dev($dev)) {
+        throw new RuntimeException('Ungültiger Gerätename.');
+    }
+}
+
+function blu_mapper(string $dev): string
+{
+    return BLU_PREFIX . $dev;
+}
+
+function blu_mapper_path(string $dev): string
+{
+    return '/dev/mapper/' . blu_mapper($dev);
+}
+
+function blu_is_open(string $dev): bool
+{
+    return file_exists(blu_mapper_path($dev));
+}
+
+function blu_probe(string $path, string $tag): string
+{
+    [, $out] = blu_run('blkid -p -o value -s ' . escapeshellarg($tag) . ' ' . escapeshellarg($path));
+    return $out;
+}
+
+/** Mount point of the unlocked volume, '' if not mounted. */
+function blu_mountpoint(string $dev): string
+{
+    [, $out] = blu_run('findmnt -n -o TARGET --source ' . escapeshellarg(blu_mapper_path($dev)));
+    $lines = preg_split('/\R/', $out);
+    return $lines ? trim($lines[0]) : '';
+}
+
+function blu_cryptsetup_version(): string
+{
+    [, $out] = blu_run('cryptsetup --version');
+    return preg_match('/(\d+\.\d+(\.\d+)?)/', $out, $m) ? $m[1] : '';
+}
+
+function blu_meta(): array
+{
+    $ver = blu_cryptsetup_version();
+    return [
+        'cryptsetup' => $ver,
+        'supported'  => $ver !== '' && version_compare($ver, '2.3.0', '>='),
+        'mountRoot'  => BLU_MOUNT_ROOT,
+    ];
+}
+
+/** Serialize all state-changing actions. */
+function blu_with_lock(callable $fn)
+{
+    $fh = fopen(BLU_LOCKFILE, 'c');
+    if ($fh === false) {
+        return $fn();
+    }
+    flock($fh, LOCK_EX);
+    try {
+        return $fn();
+    } finally {
+        flock($fh, LOCK_UN);
+        fclose($fh);
+    }
+}
+
+/**
+ * Make sure /mnt/disks exists and is a shared mount, so containers that map it
+ * with access mode "RW/Slave" see volumes mounted later.
+ */
+function blu_ensure_mount_root(): void
+{
+    if (!is_dir(BLU_MOUNT_ROOT)) {
+        mkdir(BLU_MOUNT_ROOT, 0755, true);
+    }
+    [$rc] = blu_run('mountpoint -q ' . escapeshellarg(BLU_MOUNT_ROOT));
+    if ($rc !== 0 && count(scandir(BLU_MOUNT_ROOT)) <= 2) {
+        blu_run('mount -t tmpfs -o size=1M,mode=0755 tmpfs ' . escapeshellarg(BLU_MOUNT_ROOT));
+    }
+    blu_run('mount --make-rshared ' . escapeshellarg(BLU_MOUNT_ROOT));
+}
+
+function blu_bool($v): bool
+{
+    return $v === true || $v === 1 || $v === '1' || $v === 'true';
+}
+
+/** All BitLocker volumes known to the system plus orphaned mappings. */
+function blu_list(): array
+{
+    [, $json] = blu_run('lsblk -J -b -o NAME,TYPE,FSTYPE,SIZE,MODEL,SERIAL,TRAN,VENDOR');
+    $tree = json_decode($json, true)['blockdevices'] ?? [];
+    $result = [];
+    $seen = [];
+
+    $walk = function (array $node, array $disk) use (&$walk, &$result, &$seen) {
+        $name = (string)($node['name'] ?? '');
+        if (strcasecmp((string)($node['fstype'] ?? ''), 'BitLocker') === 0 && blu_valid_dev($name)) {
+            $seen[$name] = true;
+            $result[] = blu_describe($name, $node, $disk);
+        }
+        foreach ($node['children'] ?? [] as $child) {
+            $walk($child, $disk);
+        }
+    };
+    foreach ($tree as $disk) {
+        if (($disk['type'] ?? '') === 'disk') {
+            $walk($disk, $disk);
+        }
+    }
+
+    // Mappings whose USB disk vanished without being locked.
+    foreach (glob('/dev/mapper/' . BLU_PREFIX . '*') ?: [] as $path) {
+        $dev = substr(basename($path), strlen(BLU_PREFIX));
+        if (!blu_valid_dev($dev) || isset($seen[$dev])) {
+            continue;
+        }
+        $mp = blu_mountpoint($dev);
+        $result[] = [
+            'dev' => $dev, 'model' => 'Getrenntes Laufwerk', 'serial' => '', 'tran' => '',
+            'size' => 0, 'state' => 'orphan', 'mountpoint' => $mp, 'fstype' => '',
+            'label' => '', 'readonly' => false, 'used' => null, 'total' => null,
+        ];
+    }
+
+    usort($result, fn($a, $b) => strcmp($a['dev'], $b['dev']));
+    return $result;
+}
+
+function blu_describe(string $dev, array $node, array $disk): array
+{
+    $model = trim(trim((string)($disk['vendor'] ?? '')) . ' ' . trim((string)($disk['model'] ?? '')));
+    $entry = [
+        'dev'        => $dev,
+        'model'      => $model !== '' ? $model : 'Unbekanntes Laufwerk',
+        'serial'     => trim((string)($disk['serial'] ?? '')),
+        'tran'       => strtolower((string)($disk['tran'] ?? '')),
+        'size'       => (int)($node['size'] ?? 0),
+        'state'      => 'locked',
+        'mountpoint' => '',
+        'fstype'     => '',
+        'label'      => '',
+        'readonly'   => false,
+        'used'       => null,
+        'total'      => null,
+    ];
+    if (!blu_is_open($dev)) {
+        return $entry;
+    }
+    $mapper = blu_mapper_path($dev);
+    $entry['state'] = 'unlocked';
+    $entry['fstype'] = blu_probe($mapper, 'TYPE');
+    $entry['label'] = blu_probe($mapper, 'LABEL');
+    [, $ro] = blu_run('blockdev --getro ' . escapeshellarg($mapper));
+    $mp = blu_mountpoint($dev);
+    if ($mp !== '') {
+        $entry['state'] = 'mounted';
+        $entry['mountpoint'] = $mp;
+        [, $opts] = blu_run('findmnt -n -o OPTIONS --target ' . escapeshellarg($mp));
+        $entry['readonly'] = $ro === '1' || preg_match('/(^|,)ro(,|$)/', $opts) === 1;
+        $total = @disk_total_space($mp);
+        $free = @disk_free_space($mp);
+        if ($total !== false && $free !== false) {
+            $entry['total'] = (int)$total;
+            $entry['used'] = (int)($total - $free);
+        }
+    } else {
+        $entry['readonly'] = $ro === '1';
+    }
+    return $entry;
+}
+
+/** Unlock with password or 48-digit recovery key, then mount. */
+function blu_open(string $dev, string $secret, bool $readonly): array
+{
+    blu_need_dev($dev);
+    if ($secret === '') {
+        throw new RuntimeException('Bitte Passwort oder Wiederherstellungsschlüssel eingeben.');
+    }
+    if (!blu_meta()['supported']) {
+        throw new RuntimeException('cryptsetup ist zu alt (BitLocker wird ab Version 2.3 unterstützt).');
+    }
+    if (!blu_is_open($dev)) {
+        if (strcasecmp(blu_probe('/dev/' . $dev, 'TYPE'), 'BitLocker') !== 0) {
+            throw new RuntimeException("/dev/$dev ist kein BitLocker-Laufwerk.");
+        }
+        $cmd = 'cryptsetup open --type bitlk --key-file=-'
+            . ($readonly ? ' --readonly' : '')
+            . ' ' . escapeshellarg('/dev/' . $dev) . ' ' . escapeshellarg(blu_mapper($dev));
+        [$rc, , $err] = blu_run($cmd, $secret);
+        if ($rc !== 0) {
+            blu_log("unlock of /dev/$dev failed (rc=$rc)");
+            if (stripos($err, 'No key available') !== false || $rc === 2) {
+                throw new RuntimeException('Passwort oder Wiederherstellungsschlüssel ist falsch.');
+            }
+            if (stripos($err, 'not supported') !== false || stripos($err, 'Unsupported') !== false) {
+                throw new RuntimeException('Diese BitLocker-Variante unterstützt cryptsetup nicht: ' . $err);
+            }
+            throw new RuntimeException('Entsperren fehlgeschlagen: ' . ($err !== '' ? $err : "Fehlercode $rc"));
+        }
+        blu_log("unlocked /dev/$dev" . ($readonly ? ' (read-only)' : ''));
+    }
+    try {
+        $mp = blu_mount($dev, $readonly);
+    } catch (Throwable $e) {
+        blu_run('cryptsetup close ' . escapeshellarg(blu_mapper($dev)));
+        throw $e;
+    }
+    return ['ok' => true, 'message' => "Eingehängt unter $mp", 'mountpoint' => $mp];
+}
+
+function blu_mount_dir(string $dev, string $label): string
+{
+    $base = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', $label), '_.');
+    if ($base === '') {
+        $base = 'BitLocker_' . $dev;
+    }
+    foreach ([$base, $base . '_' . $dev] as $name) {
+        $dir = BLU_MOUNT_ROOT . '/' . $name;
+        if (!file_exists($dir)) {
+            return $dir;
+        }
+        [$rc] = blu_run('mountpoint -q ' . escapeshellarg($dir));
+        if ($rc !== 0 && is_dir($dir) && count(scandir($dir)) <= 2) {
+            return $dir;
+        }
+    }
+    throw new RuntimeException("Kein freier Mount-Ordner für $base gefunden.");
+}
+
+function blu_mount(string $dev, bool $readonly): string
+{
+    blu_need_dev($dev);
+    $current = blu_mountpoint($dev);
+    if ($current !== '') {
+        return $current;
+    }
+    $mapper = blu_mapper_path($dev);
+    if (!file_exists($mapper)) {
+        throw new RuntimeException('Laufwerk ist nicht entsperrt.');
+    }
+    [, $ro] = blu_run('blockdev --getro ' . escapeshellarg($mapper));
+    $readonly = $readonly || $ro === '1';
+
+    $fstype = strtolower(blu_probe($mapper, 'TYPE'));
+    $owner = 'uid=' . BLU_UID . ',gid=' . BLU_GID . ',umask=000';
+    switch ($fstype) {
+        case 'ntfs':
+            $variants = [['ntfs3', $owner . ',noatime'], ['ntfs-3g', $owner . ',noatime']];
+            break;
+        case 'exfat':
+            $variants = [['exfat', $owner . ',noatime']];
+            break;
+        case 'vfat':
+            $variants = [['vfat', $owner . ',noatime,utf8']];
+            break;
+        default:
+            throw new RuntimeException('Unbekanntes Dateisystem im BitLocker-Container: ' . ($fstype ?: 'keins erkannt'));
+    }
+
+    blu_ensure_mount_root();
+    $dir = blu_mount_dir($dev, blu_probe($mapper, 'LABEL'));
+    if (!is_dir($dir) && !mkdir($dir, 0777, true)) {
+        throw new RuntimeException("Ordner $dir konnte nicht angelegt werden.");
+    }
+    @chmod($dir, 0777);
+
+    $errors = [];
+    foreach ($variants as [$type, $opts]) {
+        if ($readonly) {
+            $opts .= ',ro';
+        }
+        [$rc, , $err] = blu_run('mount -t ' . escapeshellarg($type) . ' -o ' . escapeshellarg($opts)
+            . ' ' . escapeshellarg($mapper) . ' ' . escapeshellarg($dir));
+        if ($rc === 0) {
+            blu_log("mounted $mapper on $dir ($type" . ($readonly ? ', ro' : '') . ')');
+            return $dir;
+        }
+        $errors[] = "$type: " . ($err !== '' ? $err : "Fehlercode $rc");
+    }
+    @rmdir($dir);
+    $msg = 'Einhängen fehlgeschlagen. ' . implode(' | ', $errors);
+    if (!$readonly && preg_match('/dirty|hiberfil|unclean|hibernat|read-only/i', implode(' ', $errors))) {
+        $msg .= ' – Das Laufwerk wurde unter Windows nicht sauber getrennt (Schnellstart/Ruhezustand). Mit „nur lesen“ geht es trotzdem.';
+    }
+    throw new RuntimeException($msg);
+}
+
+function blu_unmount(string $dev, bool $force): void
+{
+    blu_need_dev($dev);
+    $mp = blu_mountpoint($dev);
+    if ($mp === '') {
+        return;
+    }
+    blu_run('sync');
+    [$rc, , $err] = blu_run('umount ' . escapeshellarg($mp));
+    if ($rc !== 0) {
+        if (!$force) {
+            if (stripos($err, 'busy') !== false) {
+                throw new RuntimeException('BUSY:Das Laufwerk wird noch benutzt (z. B. von Krusader oder einer offenen Freigabe).');
+            }
+            throw new RuntimeException('Aushängen fehlgeschlagen: ' . $err);
+        }
+        blu_run('umount -l ' . escapeshellarg($mp));
+    }
+    if (strpos($mp, BLU_MOUNT_ROOT . '/') === 0) {
+        @rmdir($mp);
+    }
+    blu_log("unmounted $mp" . ($force ? ' (forced)' : ''));
+}
+
+function blu_lock(string $dev, bool $force): array
+{
+    blu_unmount($dev, $force);
+    if (blu_is_open($dev)) {
+        [$rc, , $err] = blu_run('cryptsetup close ' . escapeshellarg(blu_mapper($dev)));
+        if ($rc !== 0) {
+            if (!$force) {
+                throw new RuntimeException('Sperren fehlgeschlagen: ' . $err);
+            }
+            blu_run('dmsetup remove --force ' . escapeshellarg(blu_mapper($dev)));
+        }
+        blu_log("locked /dev/$dev");
+    }
+    return ['ok' => true, 'message' => 'Laufwerk getrennt und gesperrt.'];
+}
+
+/** Lock, then detach the USB disk so it can be unplugged safely. */
+function blu_eject(string $dev, bool $force): array
+{
+    blu_lock($dev, $force);
+    [, $parent] = blu_run('lsblk -n -d -o PKNAME ' . escapeshellarg('/dev/' . $dev));
+    $disk = trim($parent) !== '' ? trim($parent) : $dev;
+    if (!blu_valid_dev($disk)) {
+        throw new RuntimeException('Übergeordnetes Laufwerk nicht gefunden.');
+    }
+    [, $tran] = blu_run('lsblk -n -d -o TRAN ' . escapeshellarg('/dev/' . $disk));
+    if (trim($tran) !== 'usb') {
+        return ['ok' => true, 'message' => 'Gesperrt. Kein USB-Laufwerk – Auswerfen übersprungen.'];
+    }
+    blu_run('sync');
+    $delete = "/sys/block/$disk/device/delete";
+    if (is_writable($delete)) {
+        file_put_contents($delete, "1\n");
+    }
+    blu_log("ejected /dev/$disk");
+    return ['ok' => true, 'message' => 'Gesperrt und ausgeworfen – das Laufwerk kann jetzt abgezogen werden.'];
+}
+
+/** Clean up after a disk was pulled without locking it first. */
+function blu_cleanup(string $dev): bool
+{
+    if (!blu_valid_dev($dev) || !blu_is_open($dev)) {
+        return false;
+    }
+    blu_lock($dev, true);
+    return true;
+}
+
+function blu_lock_all(): void
+{
+    foreach (glob('/dev/mapper/' . BLU_PREFIX . '*') ?: [] as $path) {
+        $dev = substr(basename($path), strlen(BLU_PREFIX));
+        if (blu_valid_dev($dev)) {
+            try {
+                blu_lock($dev, true);
+            } catch (Throwable $e) {
+                blu_log("lock-all: $dev: " . $e->getMessage());
+            }
+        }
+    }
+}
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/include/action.php" Mode="0644">
+<INLINE>
+<![CDATA[
+<?php
+/*
+ * BitLocker USB for Unraid - AJAX endpoint used by the Main page section.
+ * The Unraid web UI adds the CSRF token to every jQuery POST automatically.
+ */
+require_once __DIR__ . '/lib.php';
+
+header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store');
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['ok' => false, 'error' => 'Nur POST erlaubt.']);
+    exit;
+}
+
+$action = (string)($_POST['action'] ?? '');
+$dev = (string)($_POST['dev'] ?? '');
+$force = blu_bool($_POST['force'] ?? '');
+
+try {
+    switch ($action) {
+        case 'list':
+            $res = ['ok' => true, 'devices' => blu_list(), 'meta' => blu_meta()];
+            break;
+        case 'open':
+            $secret = (string)($_POST['secret'] ?? '');
+            $readonly = blu_bool($_POST['readonly'] ?? '');
+            $res = blu_with_lock(fn() => blu_open($dev, $secret, $readonly));
+            break;
+        case 'mount':
+            $readonly = blu_bool($_POST['readonly'] ?? '');
+            $mp = blu_with_lock(fn() => blu_mount($dev, $readonly));
+            $res = ['ok' => true, 'message' => "Eingehängt unter $mp"];
+            break;
+        case 'lock':
+            $res = blu_with_lock(fn() => blu_lock($dev, $force));
+            break;
+        case 'eject':
+            $res = blu_with_lock(fn() => blu_eject($dev, $force));
+            break;
+        default:
+            $res = ['ok' => false, 'error' => 'Unbekannte Aktion.'];
+    }
+} catch (Throwable $e) {
+    $msg = $e->getMessage();
+    $busy = strpos($msg, 'BUSY:') === 0;
+    $res = ['ok' => false, 'busy' => $busy, 'error' => $busy ? substr($msg, 5) : $msg];
+}
+
+echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/scripts/cli.php" Mode="0644">
+<INLINE>
+<![CDATA[
+<?php
+/*
+ * BitLocker USB for Unraid - command line helper for udev and array events.
+ *   php cli.php added <dev>     notify that a BitLocker disk was plugged in
+ *   php cli.php removed <dev>   clean up a disk pulled without locking
+ *   php cli.php lock-all        unmount and lock every open BitLocker volume
+ *   php cli.php prepare         prepare /mnt/disks as shared mount
+ */
+require_once dirname(__DIR__) . '/include/lib.php';
+
+$cmd = $argv[1] ?? '';
+$dev = $argv[2] ?? '';
+
+switch ($cmd) {
+    case 'added':
+        if (!blu_valid_dev($dev)) {
+            exit(1);
+        }
+        $label = "/dev/$dev";
+        foreach (blu_list() as $d) {
+            if ($d['dev'] === $dev) {
+                $label = $d['model'] . " (/dev/$dev)";
+                break;
+            }
+        }
+        blu_log("BitLocker volume detected: $label");
+        blu_notify('BitLocker-Laufwerk erkannt', "$label – unter Main entsperren.");
+        break;
+
+    case 'removed':
+        if (blu_cleanup($dev)) {
+            blu_notify('BitLocker-Laufwerk abgezogen', "/dev/$dev wurde ohne Trennen entfernt und aufgeräumt.", 'warning');
+        }
+        break;
+
+    case 'lock-all':
+        blu_lock_all();
+        break;
+
+    case 'prepare':
+        blu_ensure_mount_root();
+        break;
+
+    default:
+        fwrite(STDERR, "usage: cli.php added|removed <dev> | lock-all | prepare\n");
+        exit(2);
+}
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/scripts/udev_event" Mode="0755">
+<INLINE>
+<![CDATA[
+#!/bin/bash
+# BitLocker USB for Unraid - called by udev; must return immediately,
+# so the real work is handed to a detached background job.
+action="$1"
+dev="$2"
+cli=/usr/local/emhttp/plugins/bitlocker-usb/scripts/cli.php
+
+[[ "$dev" =~ ^[a-z0-9]+$ ]] || exit 0
+case "$action" in
+  add) job="added" ;;
+  remove) job="removed" ;;
+  *) exit 0 ;;
+esac
+
+run="sleep 2; /usr/bin/php $cli $job $dev"
+if command -v at >/dev/null 2>&1; then
+  echo "$run" | at -M now >/dev/null 2>&1 && exit 0
+fi
+setsid /bin/bash -c "$run" </dev/null >/dev/null 2>&1 &
+exit 0
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/event/unmounting_disks" Mode="0755">
+<INLINE>
+<![CDATA[
+#!/bin/bash
+# BitLocker USB for Unraid - lock all BitLocker volumes before the array
+# stops or the server shuts down (Docker is already stopped at this point).
+/usr/bin/php /usr/local/emhttp/plugins/bitlocker-usb/scripts/cli.php lock-all
+]]>
+</INLINE>
+</FILE>
+
+<FILE Name="/etc/udev/rules.d/99-bitlocker-usb.rules" Mode="0644">
+<INLINE>
+<![CDATA[
+# BitLocker USB for Unraid - report BitLocker volumes being plugged in or pulled.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="BitLocker", RUN+="/usr/local/emhttp/plugins/bitlocker-usb/scripts/udev_event add %k"
+ACTION=="remove", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="BitLocker", RUN+="/usr/local/emhttp/plugins/bitlocker-usb/scripts/udev_event remove %k"
+]]>
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash">
+<INLINE>
+<![CDATA[
+plugin=bitlocker-usb
+emhttp=/usr/local/emhttp/plugins/$plugin
+
+udevadm control --reload-rules 2>/dev/null
+/usr/bin/php "$emhttp/scripts/cli.php" prepare
+
+ver=$(cryptsetup --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1)
+echo ""
+echo "-----------------------------------------------------------"
+if [ -z "$ver" ]; then
+  echo " WARNUNG: cryptsetup nicht gefunden - BitLocker geht nicht."
+elif [ "$(printf '%s\n2.3.0\n' "$ver" | sort -V | head -1)" != "2.3.0" ]; then
+  echo " WARNUNG: cryptsetup $ver ist zu alt (BitLocker ab 2.3)."
+else
+  echo " cryptsetup $ver - BitLocker wird unterstuetzt."
+fi
+echo " $plugin ist installiert. Laufwerke erscheinen unter Main."
+echo "-----------------------------------------------------------"
+echo ""
+]]>
+</INLINE>
+</FILE>
+
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+<![CDATA[
+plugin=bitlocker-usb
+emhttp=/usr/local/emhttp/plugins/$plugin
+
+[ -f "$emhttp/scripts/cli.php" ] && /usr/bin/php "$emhttp/scripts/cli.php" lock-all
+rm -f /etc/udev/rules.d/99-bitlocker-usb.rules
+udevadm control --reload-rules 2>/dev/null
+rm -rf "$emhttp"
+echo ""
+echo " $plugin wurde entfernt."
+echo ""
+]]>
+</INLINE>
+</FILE>
+
+</PLUGIN>
