@@ -20,6 +20,8 @@ const files = [
   ['src/rules/99-bitlocker-usb.rules', '/etc/udev/rules.d/99-bitlocker-usb.rules', '0644'],
 ];
 
+// The icon is binary, so it travels as base64 and is decoded on install.
+const icon = readFileSync(join(root, 'images', `${name}.png`)).toString('base64').replace(/.{1,76}/g, (l) => l + '\n');
 const read = (p) => {
   const text = readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n');
   if (text.includes(']]>')) throw new Error(`${p} contains "]]>" and cannot be embedded`);
@@ -39,7 +41,7 @@ const plg = `<?xml version='1.0' standalone='yes'?>
 <!ENTITY launch    "Main">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/${name}.plg">
 ]>
-<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0">
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0" support="https://github.com/SysriX/bitlocker_unraid/issues">
 
 <CHANGES>
 ${changes.trim()}
@@ -53,6 +55,13 @@ rm -rf ${emhttp}
 </FILE>
 
 ${blocks.join('\n\n')}
+
+<!-- Icon for the Plugins page -->
+<FILE Run="/bin/bash">
+<INLINE>
+${cdata(`mkdir -p ${emhttp}/images\nbase64 -d > ${emhttp}/images/${name}.png <<'ICON'\n${icon}ICON`)}
+</INLINE>
+</FILE>
 
 <FILE Run="/bin/bash">
 <INLINE>

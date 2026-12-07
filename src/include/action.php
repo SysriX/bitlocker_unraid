@@ -10,7 +10,7 @@ header('Cache-Control: no-store');
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
-    echo json_encode(['ok' => false, 'error' => 'Nur POST erlaubt.']);
+    echo json_encode(['ok' => false, 'error' => 'Only POST is allowed.']);
     exit;
 }
 
@@ -31,7 +31,7 @@ try {
         case 'mount':
             $readonly = blu_bool($_POST['readonly'] ?? '');
             $mp = blu_with_lock(fn() => blu_mount($dev, $readonly));
-            $res = ['ok' => true, 'message' => "Eingehängt unter $mp"];
+            $res = ['ok' => true, 'message' => "Mounted at $mp"];
             break;
         case 'lock':
             $res = blu_with_lock(fn() => blu_lock($dev, $force));
@@ -40,7 +40,7 @@ try {
             $res = blu_with_lock(fn() => blu_eject($dev, $force));
             break;
         default:
-            $res = ['ok' => false, 'error' => 'Unbekannte Aktion.'];
+            $res = ['ok' => false, 'error' => 'Unknown action.'];
     }
 } catch (Throwable $e) {
     $msg = $e->getMessage();

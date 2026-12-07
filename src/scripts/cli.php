@@ -24,12 +24,12 @@ switch ($cmd) {
             }
         }
         blu_log("BitLocker volume detected: $label");
-        blu_notify('BitLocker-Laufwerk erkannt', "$label – unter Main entsperren.");
+        blu_notify('BitLocker device detected', "$label – unlock it on the Main page.");
         break;
 
     case 'removed':
         if (blu_cleanup($dev)) {
-            blu_notify('BitLocker-Laufwerk abgezogen', "/dev/$dev wurde ohne Trennen entfernt und aufgeräumt.", 'warning');
+            blu_notify('BitLocker device unplugged', "/dev/$dev was removed without locking it and has been cleaned up.", 'warning');
         }
         break;
 

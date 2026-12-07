@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Plugin>
+  <Name>BitLocker USB</Name>
+  <PluginURL>https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/bitlocker-usb.plg</PluginURL>
+  <PluginAuthor>SysriX</PluginAuthor>
+  <Category>Drivers: Tools:System</Category>
+  <Overview>Plug in a BitLocker-encrypted USB disk, unlock it with its password or 48-digit recovery key from the Main page and copy files off it with Krusader or any other container. Read-only by default. Uses cryptsetup that ships with Unraid; works on kernels without dm-zero.</Overview>
+  <Description>Plug in a BitLocker-encrypted USB disk, unlock it with its password or 48-digit recovery key from the Main page and copy files off it with Krusader or any other container. Read-only by default. Uses cryptsetup that ships with Unraid; works on kernels without dm-zero.</Description>
+  <Icon>https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/images/bitlocker-usb.png</Icon>
+  <Support>https://github.com/SysriX/bitlocker_unraid/issues</Support>
+  <Project>https://github.com/SysriX/bitlocker_unraid</Project>
+  <MinVer>6.12.0</MinVer>
+</Plugin>

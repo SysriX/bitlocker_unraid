@@ -61,7 +61,7 @@ function blu_valid_dev(string $dev): bool
 function blu_need_dev(string $dev): void
 {
     if (!blu_valid_dev($dev)) {
-        throw new RuntimeException('Ungültiger Gerätename.');
+        throw new RuntimeException('Invalid device name.');
     }
 }
 
@@ -179,7 +179,7 @@ function blu_list(): array
         }
         $mp = blu_mountpoint($dev);
         $result[] = [
-            'dev' => $dev, 'model' => 'Getrenntes Laufwerk', 'serial' => '', 'tran' => '',
+            'dev' => $dev, 'model' => 'Disconnected device', 'serial' => '', 'tran' => '',
             'size' => 0, 'state' => 'orphan', 'mountpoint' => $mp, 'fstype' => '',
             'label' => '', 'readonly' => false, 'used' => null, 'total' => null,
         ];
@@ -194,7 +194,7 @@ function blu_describe(string $dev, array $node, array $disk): array
     $model = trim(trim((string)($disk['vendor'] ?? '')) . ' ' . trim((string)($disk['model'] ?? '')));
     $entry = [
         'dev'        => $dev,
-        'model'      => $model !== '' ? $model : 'Unbekanntes Laufwerk',
+        'model'      => $model !== '' ? $model : 'Unknown device',
         'serial'     => trim((string)($disk['serial'] ?? '')),
         'tran'       => strtolower((string)($disk['tran'] ?? '')),
         'size'       => (int)($node['size'] ?? 0),
@@ -262,17 +262,17 @@ function blu_bitlk_layout(string $dev): array
 {
     [$rc, $out, $err] = blu_run('cryptsetup bitlkDump ' . escapeshellarg('/dev/' . $dev));
     if ($rc !== 0) {
-        throw new RuntimeException('BitLocker-Kopf nicht lesbar: ' . ($err !== '' ? $err : "Fehlercode $rc"));
+        throw new RuntimeException('Cannot read the BitLocker header: ' . ($err !== '' ? $err : "exit code $rc"));
     }
     preg_match_all('/FVE metadata area\s+Offset:\s*(\d+)/', $out, $meta);
     if (count($meta[1]) !== 3
         || !preg_match('/Volume header\s+Offset:\s*(\d+)[^\n]*\n\s*Size:\s*(\d+)/', $out, $vh)
         || !preg_match('/Sector size:\s*(\d+)/', $out, $ss)) {
-        throw new RuntimeException('BitLocker-Kopf hat ein unerwartetes Format.');
+        throw new RuntimeException('Unexpected BitLocker header format.');
     }
     $sector = (int)$ss[1];
     if ($sector !== 512 && $sector !== 4096) {
-        throw new RuntimeException("Nicht unterstützte Sektorgröße $sector.");
+        throw new RuntimeException("Unsupported sector size $sector.");
     }
     return [
         'meta'       => array_map('intval', $meta[1]),
@@ -302,7 +302,7 @@ function blu_bitlk_segments(array $layout, int $size): array
     $last = $hLen;
     for ($guard = 0; ; $guard++) {
         if ($guard > 64 || count($segs) >= 16) {
-            throw new RuntimeException('Aufteilung des BitLocker-Laufwerks nicht berechenbar.');
+            throw new RuntimeException('Cannot calculate the BitLocker segment layout.');
         }
         $start = $size;
         $end = $size;
@@ -333,12 +333,12 @@ function blu_bitlk_segments(array $layout, int $size): array
     $pos = 0;
     foreach ($segs as $g) {
         if ($g['off'] !== $pos) {
-            throw new RuntimeException('BitLocker-Segmente überlappen oder haben Lücken.');
+            throw new RuntimeException('BitLocker segments overlap or leave gaps.');
         }
         $pos += $g['len'];
     }
     if ($pos !== $size) {
-        throw new RuntimeException('BitLocker-Segmente decken das Laufwerk nicht ab.');
+        throw new RuntimeException('BitLocker segments do not cover the device.');
     }
     return $segs;
 }
@@ -361,7 +361,7 @@ function blu_open_without_dm_zero(string $dev, string $secret, bool $readonly): 
     if (!preg_match('/Cipher name:\s*(\S+)/', $out, $cn)
         || !preg_match('/Cipher mode:\s*(\S+)/', $out, $cm)
         || !preg_match('/MK dump:\s*((?:[0-9a-fA-F]{2}\s*)+)/', $out, $mk)) {
-        return [1, 'Schlüssel konnte nicht gelesen werden.'];
+        return [1, 'Could not read the volume key.'];
     }
     $hexkey = strtolower((string)preg_replace('/\s+/', '', $mk[1]));
     $cipher = $cn[1] . '-' . $cm[1];
@@ -404,7 +404,7 @@ function blu_open_without_dm_zero(string $dev, string $secret, bool $readonly): 
     unset($table);
     if ($rc !== 0) {
         blu_release_zero($dev);
-        return [1, $err !== '' ? $err : "dmsetup Fehlercode $rc"];
+        return [1, $err !== '' ? $err : "dmsetup exit code $rc"];
     }
     blu_run('udevadm settle --timeout=5');
     blu_log("unlocked /dev/$dev without dm-zero ($cipher, " . count($segs) . ' segments)');
@@ -421,13 +421,13 @@ function blu_attach_zero(string $dev, int $bytes): string
     $img = BLU_STATE_DIR . "/zero-$dev.img";
     $fh = fopen($img, 'c');
     if ($fh === false || !ftruncate($fh, max($bytes, 1 << 20))) {
-        throw new RuntimeException('Hilfsdatei für BitLocker konnte nicht angelegt werden.');
+        throw new RuntimeException('Could not create the zero file for BitLocker.');
     }
     fclose($fh);
     [$rc, $loop, $err] = blu_run('losetup -f --show ' . escapeshellarg($img));
     if ($rc !== 0 || strpos($loop, '/dev/loop') !== 0) {
         @unlink($img);
-        throw new RuntimeException('Loop-Gerät nicht verfügbar: ' . $err);
+        throw new RuntimeException('No loop device available: ' . $err);
     }
     file_put_contents(BLU_STATE_DIR . "/$dev.loop", $loop);
     return $loop;
@@ -452,7 +452,7 @@ function blu_close_mapper(string $dev, bool $force): void
     [$rc, , $err] = blu_run('dmsetup remove ' . escapeshellarg($mapper));
     if ($rc !== 0) {
         if (!$force) {
-            throw new RuntimeException('Sperren fehlgeschlagen: ' . $err);
+            throw new RuntimeException('Locking failed: ' . $err);
         }
         blu_run('dmsetup remove --force ' . escapeshellarg($mapper));
     }
@@ -464,14 +464,14 @@ function blu_open(string $dev, string $secret, bool $readonly): array
 {
     blu_need_dev($dev);
     if ($secret === '') {
-        throw new RuntimeException('Bitte Passwort oder Wiederherstellungsschlüssel eingeben.');
+        throw new RuntimeException('Please enter the password or the recovery key.');
     }
     if (!blu_meta()['supported']) {
-        throw new RuntimeException('cryptsetup ist zu alt (BitLocker wird ab Version 2.3 unterstützt).');
+        throw new RuntimeException('cryptsetup is too old (BitLocker needs version 2.3 or newer).');
     }
     if (!blu_is_open($dev)) {
         if (strcasecmp(blu_probe('/dev/' . $dev, 'TYPE'), 'BitLocker') !== 0) {
-            throw new RuntimeException("/dev/$dev ist kein BitLocker-Laufwerk.");
+            throw new RuntimeException("/dev/$dev is not a BitLocker device.");
         }
         if (blu_has_dm_zero()) {
             $cmd = 'cryptsetup open --type bitlk --key-file=-'
@@ -484,12 +484,12 @@ function blu_open(string $dev, string $secret, bool $readonly): array
         if ($rc !== 0) {
             blu_log("unlock of /dev/$dev failed (rc=$rc)");
             if (stripos($err, 'No key available') !== false || $rc === 2) {
-                throw new RuntimeException('Passwort oder Wiederherstellungsschlüssel ist falsch.');
+                throw new RuntimeException('Wrong password or recovery key.');
             }
             if (stripos($err, 'not supported') !== false || stripos($err, 'Unsupported') !== false) {
-                throw new RuntimeException('Diese BitLocker-Variante unterstützt cryptsetup nicht: ' . $err);
+                throw new RuntimeException('cryptsetup does not support this BitLocker variant: ' . $err);
             }
-            throw new RuntimeException('Entsperren fehlgeschlagen: ' . ($err !== '' ? $err : "Fehlercode $rc"));
+            throw new RuntimeException('Unlocking failed: ' . ($err !== '' ? $err : "exit code $rc"));
         }
         blu_log("unlocked /dev/$dev" . ($readonly ? ' (read-only)' : ''));
     }
@@ -499,7 +499,7 @@ function blu_open(string $dev, string $secret, bool $readonly): array
         blu_close_mapper($dev, true);
         throw $e;
     }
-    return ['ok' => true, 'message' => "Eingehängt unter $mp", 'mountpoint' => $mp];
+    return ['ok' => true, 'message' => "Mounted at $mp", 'mountpoint' => $mp];
 }
 
 function blu_mount_dir(string $dev, string $label): string
@@ -518,7 +518,7 @@ function blu_mount_dir(string $dev, string $label): string
             return $dir;
         }
     }
-    throw new RuntimeException("Kein freier Mount-Ordner für $base gefunden.");
+    throw new RuntimeException("No free mount folder found for $base.");
 }
 
 function blu_mount(string $dev, bool $readonly): string
@@ -530,7 +530,7 @@ function blu_mount(string $dev, bool $readonly): string
     }
     $mapper = blu_mapper_path($dev);
     if (!file_exists($mapper)) {
-        throw new RuntimeException('Laufwerk ist nicht entsperrt.');
+        throw new RuntimeException('The device is not unlocked.');
     }
     [, $ro] = blu_run('blockdev --getro ' . escapeshellarg($mapper));
     $readonly = $readonly || $ro === '1';
@@ -548,13 +548,13 @@ function blu_mount(string $dev, bool $readonly): string
             $variants = [['vfat', $owner . ',noatime,utf8']];
             break;
         default:
-            throw new RuntimeException('Unbekanntes Dateisystem im BitLocker-Container: ' . ($fstype ?: 'keins erkannt'));
+            throw new RuntimeException('Unknown file system inside the BitLocker volume: ' . ($fstype ?: 'none detected'));
     }
 
     blu_ensure_mount_root();
     $dir = blu_mount_dir($dev, blu_probe($mapper, 'LABEL'));
     if (!is_dir($dir) && !mkdir($dir, 0777, true)) {
-        throw new RuntimeException("Ordner $dir konnte nicht angelegt werden.");
+        throw new RuntimeException("Could not create folder $dir.");
     }
     @chmod($dir, 0777);
 
@@ -569,12 +569,12 @@ function blu_mount(string $dev, bool $readonly): string
             blu_log("mounted $mapper on $dir ($type" . ($readonly ? ', ro' : '') . ')');
             return $dir;
         }
-        $errors[] = "$type: " . ($err !== '' ? $err : "Fehlercode $rc");
+        $errors[] = "$type: " . ($err !== '' ? $err : "exit code $rc");
     }
     @rmdir($dir);
-    $msg = 'Einhängen fehlgeschlagen. ' . implode(' | ', $errors);
+    $msg = 'Mounting failed. ' . implode(' | ', $errors);
     if (!$readonly && preg_match('/dirty|hiberfil|unclean|hibernat|read-only/i', implode(' ', $errors))) {
-        $msg .= ' – Das Laufwerk wurde unter Windows nicht sauber getrennt (Schnellstart/Ruhezustand). Mit „nur lesen“ geht es trotzdem.';
+        $msg .= ' – Windows did not shut the volume down cleanly (Fast Startup/hibernation). It still mounts with "read-only".';
     }
     throw new RuntimeException($msg);
 }
@@ -591,9 +591,9 @@ function blu_unmount(string $dev, bool $force): void
     if ($rc !== 0) {
         if (!$force) {
             if (stripos($err, 'busy') !== false) {
-                throw new RuntimeException('BUSY:Das Laufwerk wird noch benutzt (z. B. von Krusader oder einer offenen Freigabe).');
+                throw new RuntimeException('BUSY:The volume is still in use (e.g. by Krusader or an open share).');
             }
-            throw new RuntimeException('Aushängen fehlgeschlagen: ' . $err);
+            throw new RuntimeException('Unmounting failed: ' . $err);
         }
         blu_run('umount -l ' . escapeshellarg($mp));
     }
@@ -611,7 +611,7 @@ function blu_lock(string $dev, bool $force): array
         blu_log("locked /dev/$dev");
     }
     blu_release_zero($dev);
-    return ['ok' => true, 'message' => 'Laufwerk getrennt und gesperrt.'];
+    return ['ok' => true, 'message' => 'Volume unmounted and locked.'];
 }
 
 /** Lock, then detach the USB disk so it can be unplugged safely. */
@@ -621,11 +621,11 @@ function blu_eject(string $dev, bool $force): array
     [, $parent] = blu_run('lsblk -n -d -o PKNAME ' . escapeshellarg('/dev/' . $dev));
     $disk = trim($parent) !== '' ? trim($parent) : $dev;
     if (!blu_valid_dev($disk)) {
-        throw new RuntimeException('Übergeordnetes Laufwerk nicht gefunden.');
+        throw new RuntimeException('Parent disk not found.');
     }
     [, $tran] = blu_run('lsblk -n -d -o TRAN ' . escapeshellarg('/dev/' . $disk));
     if (trim($tran) !== 'usb') {
-        return ['ok' => true, 'message' => 'Gesperrt. Kein USB-Laufwerk – Auswerfen übersprungen.'];
+        return ['ok' => true, 'message' => 'Locked. Not a USB disk – eject skipped.'];
     }
     blu_run('sync');
     $delete = "/sys/block/$disk/device/delete";
@@ -633,7 +633,7 @@ function blu_eject(string $dev, bool $force): array
         file_put_contents($delete, "1\n");
     }
     blu_log("ejected /dev/$disk");
-    return ['ok' => true, 'message' => 'Gesperrt und ausgeworfen – das Laufwerk kann jetzt abgezogen werden.'];
+    return ['ok' => true, 'message' => 'Locked and ejected – the disk can be unplugged now.'];
 }
 
 /** Clean up after a disk was pulled without locking it first. */

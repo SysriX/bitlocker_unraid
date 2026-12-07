@@ -2,13 +2,18 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "bitlocker-usb">
 <!ENTITY author    "SysriX">
-<!ENTITY version   "2026.12.07">
+<!ENTITY version   "2026.12.07a">
 <!ENTITY launch    "Main">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/bitlocker-usb.plg">
 ]>
-<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0">
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0" support="https://github.com/SysriX/bitlocker_unraid/issues">
 
 <CHANGES>
+###2026.12.07a
+- The user interface is now in English
+- The BitLocker Devices section sits directly below Unassigned Devices on the Main page
+- Plugin icon and support link
+
 ###2026.12.07
 - Unlock also works on kernels without dm-zero (e.g. Unraid 7.2): the BitLocker mapping is built directly with dmsetup, metadata areas read from a zero file in RAM
 
@@ -28,8 +33,8 @@ rm -rf /usr/local/emhttp/plugins/bitlocker-usb
 <FILE Name="/usr/local/emhttp/plugins/bitlocker-usb/BitLockerDrives.page" Mode="0644">
 <INLINE>
 <![CDATA[
-Menu="Main:9"
-Title="BitLocker-Laufwerke"
+Menu="Main:4z"
+Title="BitLocker Devices"
 Tag="lock"
 Markdown="false"
 ---
@@ -55,13 +60,13 @@ Markdown="false"
 
 <div id="blu-msg"></div>
 <table id="blu-table">
-  <thead><tr><th>Gerät</th><th>Größe</th><th>Status</th><th>Pfad</th><th>Belegt</th><th>Aktion</th></tr></thead>
-  <tbody id="blu-body"><tr><td colspan="6">Suche nach BitLocker-Laufwerken …</td></tr></tbody>
+  <thead><tr><th>Device</th><th>Size</th><th>Status</th><th>Mount point</th><th>Used</th><th>Action</th></tr></thead>
+  <tbody id="blu-body"><tr><td colspan="6">Looking for BitLocker devices …</td></tr></tbody>
 </table>
 <div id="blu-hint">
-  Entsperrte Laufwerke liegen unter <code>/mnt/disks/&lt;Name&gt;</code>.
-  Für Krusader im Container einen Pfad <code>/disks</code> → <code>/mnt/disks/</code> mit Zugriffsmodus
-  <b>RW/Slave</b> anlegen (bzw. <b>Read Only/Slave</b>).
+  Unlocked volumes are mounted below <code>/mnt/disks/&lt;label&gt;</code>.
+  To use them in Krusader (or any other container), add a path <code>/disks</code> → <code>/mnt/disks/</code>
+  with access mode <b>RW/Slave</b> (or <b>Read Only/Slave</b>).
 </div>
 
 <script>
@@ -88,7 +93,7 @@ Markdown="false"
     if (bytes === null || bytes === undefined || bytes <= 0) return '–';
     var u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0, v = bytes;
     while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
-    return v.toFixed(v >= 100 || i === 0 ? 0 : 1).replace('.', ',') + ' ' + u[i];
+    return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + u[i];
   }
 
   function message(text, ok) {
@@ -98,8 +103,8 @@ Markdown="false"
   }
 
   function post(data, done) {
-    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Leere Antwort.' }); })
-      .fail(function (x) { done({ ok: false, error: 'Anfrage fehlgeschlagen (' + x.status + ').' }); });
+    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Empty response.' }); })
+      .fail(function (x) { done({ ok: false, error: 'Request failed (' + x.status + ').' }); });
   }
 
   function act(btn, data, confirmText) {
@@ -108,21 +113,21 @@ Markdown="false"
     var row = btn.closest('tr');
     row.querySelectorAll('button,input').forEach(function (b) { b.disabled = true; });
     var label = btn.textContent;
-    btn.textContent = 'Bitte warten …';
+    btn.textContent = 'Please wait …';
     post(data, function (r) {
       busy = false;
       if (r.ok) {
-        message(r.message || 'Erledigt.', true);
+        message(r.message || 'Done.', true);
       } else if (r.busy && !data.force) {
         btn.textContent = label;
         row.querySelectorAll('button,input').forEach(function (b) { b.disabled = false; });
-        if (confirm(r.error + '\n\nTrotzdem trennen? Laufende Kopiervorgänge brechen ab.')) {
+        if (confirm(r.error + '\n\nDisconnect anyway? Running copy jobs will be aborted.')) {
           data.force = 1;
           act(btn, data);
         }
         return;
       } else {
-        message(r.error || 'Unbekannter Fehler.', false);
+        message(r.error || 'Unknown error.', false);
       }
       lastSig = '';
       refresh();
@@ -131,10 +136,10 @@ Markdown="false"
 
   function stateBadge(d) {
     var map = {
-      locked: ['Gesperrt', 'blu-locked'],
-      unlocked: ['Entsperrt', 'blu-unlocked'],
-      mounted: [d.readonly ? 'Eingehängt (nur lesen)' : 'Eingehängt (lesen/schreiben)', 'blu-mounted'],
-      orphan: ['Abgezogen, nicht gesperrt', 'blu-orphan']
+      locked: ['Locked', 'blu-locked'],
+      unlocked: ['Unlocked', 'blu-unlocked'],
+      mounted: [d.readonly ? 'Mounted (read-only)' : 'Mounted (read/write)', 'blu-mounted'],
+      orphan: ['Unplugged, not locked', 'blu-orphan']
     }[d.state] || [d.state, ''];
     return el('span', { className: 'blu-state ' + map[1], text: map[0] });
   }
@@ -156,35 +161,35 @@ Markdown="false"
     }
 
     if (d.state === 'locked') {
-      var pw = el('input', { type: 'password', placeholder: 'Passwort oder Wiederherstellungsschlüssel', autocomplete: 'off', 'data-dev': d.dev });
+      var pw = el('input', { type: 'password', placeholder: 'Password or recovery key', autocomplete: 'off', 'data-dev': d.dev });
       var ro = el('input', { type: 'checkbox', checked: 'checked' });
-      var open = el('button', { type: 'button', text: 'Entsperren' });
+      var open = el('button', { type: 'button', text: 'Unlock' });
       var go = function () { act(open, { action: 'open', dev: d.dev, secret: pw.value.trim(), readonly: ro.checked ? 1 : 0 }); };
       open.addEventListener('click', go);
       pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       cell.appendChild(pw);
-      cell.appendChild(el('label', {}, [ro, document.createTextNode(' nur lesen')]));
+      cell.appendChild(el('label', {}, [ro, document.createTextNode(' read-only')]));
       cell.appendChild(open);
     } else if (d.state === 'unlocked') {
-      cell.appendChild(button('Einhängen', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
-      cell.appendChild(button('Sperren', { action: 'lock' }));
+      cell.appendChild(button('Mount', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
+      cell.appendChild(button('Lock', { action: 'lock' }));
     } else if (d.state === 'mounted') {
-      cell.appendChild(button('Trennen', { action: 'lock' }));
-      if (d.tran === 'usb') cell.appendChild(button('Trennen & auswerfen', { action: 'eject' }));
+      cell.appendChild(button('Unmount & lock', { action: 'lock' }));
+      if (d.tran === 'usb') cell.appendChild(button('Unmount & eject', { action: 'eject' }));
     } else if (d.state === 'orphan') {
-      cell.appendChild(button('Aufräumen', { action: 'lock', force: 1 }));
+      cell.appendChild(button('Clean up', { action: 'lock', force: 1 }));
     }
     return cell;
   }
 
   function render(r) {
-    if (!r.ok) { message(r.error || 'Liste konnte nicht geladen werden.', false); return; }
+    if (!r.ok) { message(r.error || 'Could not load the device list.', false); return; }
     if (r.meta && !r.meta.supported) {
-      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' kann kein BitLocker (ab 2.3 nötig). Bitte Unraid aktualisieren.', false);
+      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' cannot open BitLocker (2.3 or newer required). Please update Unraid.', false);
     }
     body.innerHTML = '';
     if (!r.devices.length) {
-      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'Kein BitLocker-Laufwerk angeschlossen.' })]));
+      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'No BitLocker device connected.' })]));
       return;
     }
     r.devices.forEach(function (d) {
@@ -298,7 +303,7 @@ function blu_valid_dev(string $dev): bool
 function blu_need_dev(string $dev): void
 {
     if (!blu_valid_dev($dev)) {
-        throw new RuntimeException('Ungültiger Gerätename.');
+        throw new RuntimeException('Invalid device name.');
     }
 }
 
@@ -416,7 +421,7 @@ function blu_list(): array
         }
         $mp = blu_mountpoint($dev);
         $result[] = [
-            'dev' => $dev, 'model' => 'Getrenntes Laufwerk', 'serial' => '', 'tran' => '',
+            'dev' => $dev, 'model' => 'Disconnected device', 'serial' => '', 'tran' => '',
             'size' => 0, 'state' => 'orphan', 'mountpoint' => $mp, 'fstype' => '',
             'label' => '', 'readonly' => false, 'used' => null, 'total' => null,
         ];
@@ -431,7 +436,7 @@ function blu_describe(string $dev, array $node, array $disk): array
     $model = trim(trim((string)($disk['vendor'] ?? '')) . ' ' . trim((string)($disk['model'] ?? '')));
     $entry = [
         'dev'        => $dev,
-        'model'      => $model !== '' ? $model : 'Unbekanntes Laufwerk',
+        'model'      => $model !== '' ? $model : 'Unknown device',
         'serial'     => trim((string)($disk['serial'] ?? '')),
         'tran'       => strtolower((string)($disk['tran'] ?? '')),
         'size'       => (int)($node['size'] ?? 0),
@@ -499,17 +504,17 @@ function blu_bitlk_layout(string $dev): array
 {
     [$rc, $out, $err] = blu_run('cryptsetup bitlkDump ' . escapeshellarg('/dev/' . $dev));
     if ($rc !== 0) {
-        throw new RuntimeException('BitLocker-Kopf nicht lesbar: ' . ($err !== '' ? $err : "Fehlercode $rc"));
+        throw new RuntimeException('Cannot read the BitLocker header: ' . ($err !== '' ? $err : "exit code $rc"));
     }
     preg_match_all('/FVE metadata area\s+Offset:\s*(\d+)/', $out, $meta);
     if (count($meta[1]) !== 3
         || !preg_match('/Volume header\s+Offset:\s*(\d+)[^\n]*\n\s*Size:\s*(\d+)/', $out, $vh)
         || !preg_match('/Sector size:\s*(\d+)/', $out, $ss)) {
-        throw new RuntimeException('BitLocker-Kopf hat ein unerwartetes Format.');
+        throw new RuntimeException('Unexpected BitLocker header format.');
     }
     $sector = (int)$ss[1];
     if ($sector !== 512 && $sector !== 4096) {
-        throw new RuntimeException("Nicht unterstützte Sektorgröße $sector.");
+        throw new RuntimeException("Unsupported sector size $sector.");
     }
     return [
         'meta'       => array_map('intval', $meta[1]),
@@ -539,7 +544,7 @@ function blu_bitlk_segments(array $layout, int $size): array
     $last = $hLen;
     for ($guard = 0; ; $guard++) {
         if ($guard > 64 || count($segs) >= 16) {
-            throw new RuntimeException('Aufteilung des BitLocker-Laufwerks nicht berechenbar.');
+            throw new RuntimeException('Cannot calculate the BitLocker segment layout.');
         }
         $start = $size;
         $end = $size;
@@ -570,12 +575,12 @@ function blu_bitlk_segments(array $layout, int $size): array
     $pos = 0;
     foreach ($segs as $g) {
         if ($g['off'] !== $pos) {
-            throw new RuntimeException('BitLocker-Segmente überlappen oder haben Lücken.');
+            throw new RuntimeException('BitLocker segments overlap or leave gaps.');
         }
         $pos += $g['len'];
     }
     if ($pos !== $size) {
-        throw new RuntimeException('BitLocker-Segmente decken das Laufwerk nicht ab.');
+        throw new RuntimeException('BitLocker segments do not cover the device.');
     }
     return $segs;
 }
@@ -598,7 +603,7 @@ function blu_open_without_dm_zero(string $dev, string $secret, bool $readonly): 
     if (!preg_match('/Cipher name:\s*(\S+)/', $out, $cn)
         || !preg_match('/Cipher mode:\s*(\S+)/', $out, $cm)
         || !preg_match('/MK dump:\s*((?:[0-9a-fA-F]{2}\s*)+)/', $out, $mk)) {
-        return [1, 'Schlüssel konnte nicht gelesen werden.'];
+        return [1, 'Could not read the volume key.'];
     }
     $hexkey = strtolower((string)preg_replace('/\s+/', '', $mk[1]));
     $cipher = $cn[1] . '-' . $cm[1];
@@ -641,7 +646,7 @@ function blu_open_without_dm_zero(string $dev, string $secret, bool $readonly): 
     unset($table);
     if ($rc !== 0) {
         blu_release_zero($dev);
-        return [1, $err !== '' ? $err : "dmsetup Fehlercode $rc"];
+        return [1, $err !== '' ? $err : "dmsetup exit code $rc"];
     }
     blu_run('udevadm settle --timeout=5');
     blu_log("unlocked /dev/$dev without dm-zero ($cipher, " . count($segs) . ' segments)');
@@ -658,13 +663,13 @@ function blu_attach_zero(string $dev, int $bytes): string
     $img = BLU_STATE_DIR . "/zero-$dev.img";
     $fh = fopen($img, 'c');
     if ($fh === false || !ftruncate($fh, max($bytes, 1 << 20))) {
-        throw new RuntimeException('Hilfsdatei für BitLocker konnte nicht angelegt werden.');
+        throw new RuntimeException('Could not create the zero file for BitLocker.');
     }
     fclose($fh);
     [$rc, $loop, $err] = blu_run('losetup -f --show ' . escapeshellarg($img));
     if ($rc !== 0 || strpos($loop, '/dev/loop') !== 0) {
         @unlink($img);
-        throw new RuntimeException('Loop-Gerät nicht verfügbar: ' . $err);
+        throw new RuntimeException('No loop device available: ' . $err);
     }
     file_put_contents(BLU_STATE_DIR . "/$dev.loop", $loop);
     return $loop;
@@ -689,7 +694,7 @@ function blu_close_mapper(string $dev, bool $force): void
     [$rc, , $err] = blu_run('dmsetup remove ' . escapeshellarg($mapper));
     if ($rc !== 0) {
         if (!$force) {
-            throw new RuntimeException('Sperren fehlgeschlagen: ' . $err);
+            throw new RuntimeException('Locking failed: ' . $err);
         }
         blu_run('dmsetup remove --force ' . escapeshellarg($mapper));
     }
@@ -701,14 +706,14 @@ function blu_open(string $dev, string $secret, bool $readonly): array
 {
     blu_need_dev($dev);
     if ($secret === '') {
-        throw new RuntimeException('Bitte Passwort oder Wiederherstellungsschlüssel eingeben.');
+        throw new RuntimeException('Please enter the password or the recovery key.');
     }
     if (!blu_meta()['supported']) {
-        throw new RuntimeException('cryptsetup ist zu alt (BitLocker wird ab Version 2.3 unterstützt).');
+        throw new RuntimeException('cryptsetup is too old (BitLocker needs version 2.3 or newer).');
     }
     if (!blu_is_open($dev)) {
         if (strcasecmp(blu_probe('/dev/' . $dev, 'TYPE'), 'BitLocker') !== 0) {
-            throw new RuntimeException("/dev/$dev ist kein BitLocker-Laufwerk.");
+            throw new RuntimeException("/dev/$dev is not a BitLocker device.");
         }
         if (blu_has_dm_zero()) {
             $cmd = 'cryptsetup open --type bitlk --key-file=-'
@@ -721,12 +726,12 @@ function blu_open(string $dev, string $secret, bool $readonly): array
         if ($rc !== 0) {
             blu_log("unlock of /dev/$dev failed (rc=$rc)");
             if (stripos($err, 'No key available') !== false || $rc === 2) {
-                throw new RuntimeException('Passwort oder Wiederherstellungsschlüssel ist falsch.');
+                throw new RuntimeException('Wrong password or recovery key.');
             }
             if (stripos($err, 'not supported') !== false || stripos($err, 'Unsupported') !== false) {
-                throw new RuntimeException('Diese BitLocker-Variante unterstützt cryptsetup nicht: ' . $err);
+                throw new RuntimeException('cryptsetup does not support this BitLocker variant: ' . $err);
             }
-            throw new RuntimeException('Entsperren fehlgeschlagen: ' . ($err !== '' ? $err : "Fehlercode $rc"));
+            throw new RuntimeException('Unlocking failed: ' . ($err !== '' ? $err : "exit code $rc"));
         }
         blu_log("unlocked /dev/$dev" . ($readonly ? ' (read-only)' : ''));
     }
@@ -736,7 +741,7 @@ function blu_open(string $dev, string $secret, bool $readonly): array
         blu_close_mapper($dev, true);
         throw $e;
     }
-    return ['ok' => true, 'message' => "Eingehängt unter $mp", 'mountpoint' => $mp];
+    return ['ok' => true, 'message' => "Mounted at $mp", 'mountpoint' => $mp];
 }
 
 function blu_mount_dir(string $dev, string $label): string
@@ -755,7 +760,7 @@ function blu_mount_dir(string $dev, string $label): string
             return $dir;
         }
     }
-    throw new RuntimeException("Kein freier Mount-Ordner für $base gefunden.");
+    throw new RuntimeException("No free mount folder found for $base.");
 }
 
 function blu_mount(string $dev, bool $readonly): string
@@ -767,7 +772,7 @@ function blu_mount(string $dev, bool $readonly): string
     }
     $mapper = blu_mapper_path($dev);
     if (!file_exists($mapper)) {
-        throw new RuntimeException('Laufwerk ist nicht entsperrt.');
+        throw new RuntimeException('The device is not unlocked.');
     }
     [, $ro] = blu_run('blockdev --getro ' . escapeshellarg($mapper));
     $readonly = $readonly || $ro === '1';
@@ -785,13 +790,13 @@ function blu_mount(string $dev, bool $readonly): string
             $variants = [['vfat', $owner . ',noatime,utf8']];
             break;
         default:
-            throw new RuntimeException('Unbekanntes Dateisystem im BitLocker-Container: ' . ($fstype ?: 'keins erkannt'));
+            throw new RuntimeException('Unknown file system inside the BitLocker volume: ' . ($fstype ?: 'none detected'));
     }
 
     blu_ensure_mount_root();
     $dir = blu_mount_dir($dev, blu_probe($mapper, 'LABEL'));
     if (!is_dir($dir) && !mkdir($dir, 0777, true)) {
-        throw new RuntimeException("Ordner $dir konnte nicht angelegt werden.");
+        throw new RuntimeException("Could not create folder $dir.");
     }
     @chmod($dir, 0777);
 
@@ -806,12 +811,12 @@ function blu_mount(string $dev, bool $readonly): string
             blu_log("mounted $mapper on $dir ($type" . ($readonly ? ', ro' : '') . ')');
             return $dir;
         }
-        $errors[] = "$type: " . ($err !== '' ? $err : "Fehlercode $rc");
+        $errors[] = "$type: " . ($err !== '' ? $err : "exit code $rc");
     }
     @rmdir($dir);
-    $msg = 'Einhängen fehlgeschlagen. ' . implode(' | ', $errors);
+    $msg = 'Mounting failed. ' . implode(' | ', $errors);
     if (!$readonly && preg_match('/dirty|hiberfil|unclean|hibernat|read-only/i', implode(' ', $errors))) {
-        $msg .= ' – Das Laufwerk wurde unter Windows nicht sauber getrennt (Schnellstart/Ruhezustand). Mit „nur lesen“ geht es trotzdem.';
+        $msg .= ' – Windows did not shut the volume down cleanly (Fast Startup/hibernation). It still mounts with "read-only".';
     }
     throw new RuntimeException($msg);
 }
@@ -828,9 +833,9 @@ function blu_unmount(string $dev, bool $force): void
     if ($rc !== 0) {
         if (!$force) {
             if (stripos($err, 'busy') !== false) {
-                throw new RuntimeException('BUSY:Das Laufwerk wird noch benutzt (z. B. von Krusader oder einer offenen Freigabe).');
+                throw new RuntimeException('BUSY:The volume is still in use (e.g. by Krusader or an open share).');
             }
-            throw new RuntimeException('Aushängen fehlgeschlagen: ' . $err);
+            throw new RuntimeException('Unmounting failed: ' . $err);
         }
         blu_run('umount -l ' . escapeshellarg($mp));
     }
@@ -848,7 +853,7 @@ function blu_lock(string $dev, bool $force): array
         blu_log("locked /dev/$dev");
     }
     blu_release_zero($dev);
-    return ['ok' => true, 'message' => 'Laufwerk getrennt und gesperrt.'];
+    return ['ok' => true, 'message' => 'Volume unmounted and locked.'];
 }
 
 /** Lock, then detach the USB disk so it can be unplugged safely. */
@@ -858,11 +863,11 @@ function blu_eject(string $dev, bool $force): array
     [, $parent] = blu_run('lsblk -n -d -o PKNAME ' . escapeshellarg('/dev/' . $dev));
     $disk = trim($parent) !== '' ? trim($parent) : $dev;
     if (!blu_valid_dev($disk)) {
-        throw new RuntimeException('Übergeordnetes Laufwerk nicht gefunden.');
+        throw new RuntimeException('Parent disk not found.');
     }
     [, $tran] = blu_run('lsblk -n -d -o TRAN ' . escapeshellarg('/dev/' . $disk));
     if (trim($tran) !== 'usb') {
-        return ['ok' => true, 'message' => 'Gesperrt. Kein USB-Laufwerk – Auswerfen übersprungen.'];
+        return ['ok' => true, 'message' => 'Locked. Not a USB disk – eject skipped.'];
     }
     blu_run('sync');
     $delete = "/sys/block/$disk/device/delete";
@@ -870,7 +875,7 @@ function blu_eject(string $dev, bool $force): array
         file_put_contents($delete, "1\n");
     }
     blu_log("ejected /dev/$disk");
-    return ['ok' => true, 'message' => 'Gesperrt und ausgeworfen – das Laufwerk kann jetzt abgezogen werden.'];
+    return ['ok' => true, 'message' => 'Locked and ejected – the disk can be unplugged now.'];
 }
 
 /** Clean up after a disk was pulled without locking it first. */
@@ -919,7 +924,7 @@ header('Cache-Control: no-store');
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
-    echo json_encode(['ok' => false, 'error' => 'Nur POST erlaubt.']);
+    echo json_encode(['ok' => false, 'error' => 'Only POST is allowed.']);
     exit;
 }
 
@@ -940,7 +945,7 @@ try {
         case 'mount':
             $readonly = blu_bool($_POST['readonly'] ?? '');
             $mp = blu_with_lock(fn() => blu_mount($dev, $readonly));
-            $res = ['ok' => true, 'message' => "Eingehängt unter $mp"];
+            $res = ['ok' => true, 'message' => "Mounted at $mp"];
             break;
         case 'lock':
             $res = blu_with_lock(fn() => blu_lock($dev, $force));
@@ -949,7 +954,7 @@ try {
             $res = blu_with_lock(fn() => blu_eject($dev, $force));
             break;
         default:
-            $res = ['ok' => false, 'error' => 'Unbekannte Aktion.'];
+            $res = ['ok' => false, 'error' => 'Unknown action.'];
     }
 } catch (Throwable $e) {
     $msg = $e->getMessage();
@@ -991,12 +996,12 @@ switch ($cmd) {
             }
         }
         blu_log("BitLocker volume detected: $label");
-        blu_notify('BitLocker-Laufwerk erkannt', "$label – unter Main entsperren.");
+        blu_notify('BitLocker device detected', "$label – unlock it on the Main page.");
         break;
 
     case 'removed':
         if (blu_cleanup($dev)) {
-            blu_notify('BitLocker-Laufwerk abgezogen', "/dev/$dev wurde ohne Trennen entfernt und aufgeräumt.", 'warning');
+            blu_notify('BitLocker device unplugged', "/dev/$dev was removed without locking it and has been cleaned up.", 'warning');
         }
         break;
 
@@ -1064,6 +1069,191 @@ ACTION=="remove", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="BitLocker", RUN+="/usr/l
 </INLINE>
 </FILE>
 
+<!-- Icon for the Plugins page -->
+<FILE Run="/bin/bash">
+<INLINE>
+<![CDATA[
+mkdir -p /usr/local/emhttp/plugins/bitlocker-usb/images
+base64 -d > /usr/local/emhttp/plugins/bitlocker-usb/images/bitlocker-usb.png <<'ICON'
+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
+0OSyPV4enJkAAAAASUVORK5CYII=
+ICON
+]]>
+</INLINE>
+</FILE>
+
 <FILE Run="/bin/bash">
 <INLINE>
 <![CDATA[
@@ -1077,13 +1267,13 @@ ver=$(cryptsetup --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | 
 echo ""
 echo "-----------------------------------------------------------"
 if [ -z "$ver" ]; then
-  echo " WARNUNG: cryptsetup nicht gefunden - BitLocker geht nicht."
+  echo " WARNING: cryptsetup not found - BitLocker cannot be opened."
 elif [ "$(printf '%s\n2.3.0\n' "$ver" | sort -V | head -1)" != "2.3.0" ]; then
-  echo " WARNUNG: cryptsetup $ver ist zu alt (BitLocker ab 2.3)."
+  echo " WARNING: cryptsetup $ver is too old (BitLocker needs 2.3 or newer)."
 else
-  echo " cryptsetup $ver - BitLocker wird unterstuetzt."
+  echo " cryptsetup $ver - BitLocker is supported."
 fi
-echo " $plugin ist installiert. Laufwerke erscheinen unter Main."
+echo " $plugin is installed. BitLocker devices appear on the Main page."
 echo "-----------------------------------------------------------"
 echo ""
 ]]>
@@ -1101,7 +1291,7 @@ rm -f /etc/udev/rules.d/99-bitlocker-usb.rules
 udevadm control --reload-rules 2>/dev/null
 rm -rf "$emhttp"
 echo ""
-echo " $plugin wurde entfernt."
+echo " $plugin has been removed."
 echo ""
 ]]>
 </INLINE>

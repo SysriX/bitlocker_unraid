@@ -1,11 +1,13 @@
 # BitLocker USB for Unraid
 
-Plug in a BitLocker-encrypted USB disk, unlock it with one click on the **Main** page and copy files off it with Krusader (or any other container).
+<img src="images/bitlocker-usb.png" width="96" align="right" alt="">
+
+Plug in a BitLocker-encrypted USB disk, unlock it with one click in the **BitLocker Devices** section of the **Main** page (right below Unassigned Devices) and copy files off it with Krusader (or any other container).
 
 - Detects BitLocker volumes automatically (udev) and sends an Unraid notification
 - Unlock with the password **or** the 48-digit recovery key
 - Mounts the inner NTFS / exFAT / FAT volume below `/mnt/disks/<label>` as `nobody:users`
-- **Read-only by default** (tick off "nur lesen" for write access)
+- **Read-only by default** (untick "read-only" for write access)
 - Lock, or lock & eject, before unplugging; disks pulled without locking are cleaned up
 - All volumes are locked when the array stops or the server shuts down
 
@@ -44,3 +46,7 @@ Without *Slave* the folder stays empty inside the container until it is restarte
 ## Build
 
 `src/` holds the sources; `node build.mjs [version]` embeds them into `bitlocker-usb.plg`.
+
+## Support
+
+Questions and bug reports: [GitHub issues](https://github.com/SysriX/bitlocker_unraid/issues).

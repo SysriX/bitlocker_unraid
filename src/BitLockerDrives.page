@@ -1,5 +1,5 @@
-Menu="Main:9"
-Title="BitLocker-Laufwerke"
+Menu="Main:4z"
+Title="BitLocker Devices"
 Tag="lock"
 Markdown="false"
 ---
@@ -25,13 +25,13 @@ Markdown="false"
 
 <div id="blu-msg"></div>
 <table id="blu-table">
-  <thead><tr><th>Gerät</th><th>Größe</th><th>Status</th><th>Pfad</th><th>Belegt</th><th>Aktion</th></tr></thead>
-  <tbody id="blu-body"><tr><td colspan="6">Suche nach BitLocker-Laufwerken …</td></tr></tbody>
+  <thead><tr><th>Device</th><th>Size</th><th>Status</th><th>Mount point</th><th>Used</th><th>Action</th></tr></thead>
+  <tbody id="blu-body"><tr><td colspan="6">Looking for BitLocker devices …</td></tr></tbody>
 </table>
 <div id="blu-hint">
-  Entsperrte Laufwerke liegen unter <code>/mnt/disks/&lt;Name&gt;</code>.
-  Für Krusader im Container einen Pfad <code>/disks</code> → <code>/mnt/disks/</code> mit Zugriffsmodus
-  <b>RW/Slave</b> anlegen (bzw. <b>Read Only/Slave</b>).
+  Unlocked volumes are mounted below <code>/mnt/disks/&lt;label&gt;</code>.
+  To use them in Krusader (or any other container), add a path <code>/disks</code> → <code>/mnt/disks/</code>
+  with access mode <b>RW/Slave</b> (or <b>Read Only/Slave</b>).
 </div>
 
 <script>
@@ -58,7 +58,7 @@ Markdown="false"
     if (bytes === null || bytes === undefined || bytes <= 0) return '–';
     var u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'], i = 0, v = bytes;
     while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
-    return v.toFixed(v >= 100 || i === 0 ? 0 : 1).replace('.', ',') + ' ' + u[i];
+    return v.toFixed(v >= 100 || i === 0 ? 0 : 1) + ' ' + u[i];
   }
 
   function message(text, ok) {
@@ -68,8 +68,8 @@ Markdown="false"
   }
 
   function post(data, done) {
-    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Leere Antwort.' }); })
-      .fail(function (x) { done({ ok: false, error: 'Anfrage fehlgeschlagen (' + x.status + ').' }); });
+    $.post(URL, data).done(function (r) { done(r || { ok: false, error: 'Empty response.' }); })
+      .fail(function (x) { done({ ok: false, error: 'Request failed (' + x.status + ').' }); });
   }
 
   function act(btn, data, confirmText) {
@@ -78,21 +78,21 @@ Markdown="false"
     var row = btn.closest('tr');
     row.querySelectorAll('button,input').forEach(function (b) { b.disabled = true; });
     var label = btn.textContent;
-    btn.textContent = 'Bitte warten …';
+    btn.textContent = 'Please wait …';
     post(data, function (r) {
       busy = false;
       if (r.ok) {
-        message(r.message || 'Erledigt.', true);
+        message(r.message || 'Done.', true);
       } else if (r.busy && !data.force) {
         btn.textContent = label;
         row.querySelectorAll('button,input').forEach(function (b) { b.disabled = false; });
-        if (confirm(r.error + '\n\nTrotzdem trennen? Laufende Kopiervorgänge brechen ab.')) {
+        if (confirm(r.error + '\n\nDisconnect anyway? Running copy jobs will be aborted.')) {
           data.force = 1;
           act(btn, data);
         }
         return;
       } else {
-        message(r.error || 'Unbekannter Fehler.', false);
+        message(r.error || 'Unknown error.', false);
       }
       lastSig = '';
       refresh();
@@ -101,10 +101,10 @@ Markdown="false"
 
   function stateBadge(d) {
     var map = {
-      locked: ['Gesperrt', 'blu-locked'],
-      unlocked: ['Entsperrt', 'blu-unlocked'],
-      mounted: [d.readonly ? 'Eingehängt (nur lesen)' : 'Eingehängt (lesen/schreiben)', 'blu-mounted'],
-      orphan: ['Abgezogen, nicht gesperrt', 'blu-orphan']
+      locked: ['Locked', 'blu-locked'],
+      unlocked: ['Unlocked', 'blu-unlocked'],
+      mounted: [d.readonly ? 'Mounted (read-only)' : 'Mounted (read/write)', 'blu-mounted'],
+      orphan: ['Unplugged, not locked', 'blu-orphan']
     }[d.state] || [d.state, ''];
     return el('span', { className: 'blu-state ' + map[1], text: map[0] });
   }
@@ -126,35 +126,35 @@ Markdown="false"
     }
 
     if (d.state === 'locked') {
-      var pw = el('input', { type: 'password', placeholder: 'Passwort oder Wiederherstellungsschlüssel', autocomplete: 'off', 'data-dev': d.dev });
+      var pw = el('input', { type: 'password', placeholder: 'Password or recovery key', autocomplete: 'off', 'data-dev': d.dev });
       var ro = el('input', { type: 'checkbox', checked: 'checked' });
-      var open = el('button', { type: 'button', text: 'Entsperren' });
+      var open = el('button', { type: 'button', text: 'Unlock' });
       var go = function () { act(open, { action: 'open', dev: d.dev, secret: pw.value.trim(), readonly: ro.checked ? 1 : 0 }); };
       open.addEventListener('click', go);
       pw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } });
       cell.appendChild(pw);
-      cell.appendChild(el('label', {}, [ro, document.createTextNode(' nur lesen')]));
+      cell.appendChild(el('label', {}, [ro, document.createTextNode(' read-only')]));
       cell.appendChild(open);
     } else if (d.state === 'unlocked') {
-      cell.appendChild(button('Einhängen', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
-      cell.appendChild(button('Sperren', { action: 'lock' }));
+      cell.appendChild(button('Mount', { action: 'mount', readonly: d.readonly ? 1 : 0 }));
+      cell.appendChild(button('Lock', { action: 'lock' }));
     } else if (d.state === 'mounted') {
-      cell.appendChild(button('Trennen', { action: 'lock' }));
-      if (d.tran === 'usb') cell.appendChild(button('Trennen & auswerfen', { action: 'eject' }));
+      cell.appendChild(button('Unmount & lock', { action: 'lock' }));
+      if (d.tran === 'usb') cell.appendChild(button('Unmount & eject', { action: 'eject' }));
     } else if (d.state === 'orphan') {
-      cell.appendChild(button('Aufräumen', { action: 'lock', force: 1 }));
+      cell.appendChild(button('Clean up', { action: 'lock', force: 1 }));
     }
     return cell;
   }
 
   function render(r) {
-    if (!r.ok) { message(r.error || 'Liste konnte nicht geladen werden.', false); return; }
+    if (!r.ok) { message(r.error || 'Could not load the device list.', false); return; }
     if (r.meta && !r.meta.supported) {
-      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' kann kein BitLocker (ab 2.3 nötig). Bitte Unraid aktualisieren.', false);
+      message('cryptsetup ' + (r.meta.cryptsetup || '?') + ' cannot open BitLocker (2.3 or newer required). Please update Unraid.', false);
     }
     body.innerHTML = '';
     if (!r.devices.length) {
-      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'Kein BitLocker-Laufwerk angeschlossen.' })]));
+      body.appendChild(el('tr', {}, [el('td', { colspan: '6', text: 'No BitLocker device connected.' })]));
       return;
     }
     r.devices.forEach(function (d) {

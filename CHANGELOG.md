@@ -1,3 +1,8 @@
+###2026.12.07a
+- The user interface is now in English
+- The BitLocker Devices section sits directly below Unassigned Devices on the Main page
+- Plugin icon and support link
+
 ###2026.12.07
 - Unlock also works on kernels without dm-zero (e.g. Unraid 7.2): the BitLocker mapping is built directly with dmsetup, metadata areas read from a zero file in RAM
 

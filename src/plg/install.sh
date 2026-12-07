@@ -8,12 +8,12 @@ ver=$(cryptsetup --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | 
 echo ""
 echo "-----------------------------------------------------------"
 if [ -z "$ver" ]; then
-  echo " WARNUNG: cryptsetup nicht gefunden - BitLocker geht nicht."
+  echo " WARNING: cryptsetup not found - BitLocker cannot be opened."
 elif [ "$(printf '%s\n2.3.0\n' "$ver" | sort -V | head -1)" != "2.3.0" ]; then
-  echo " WARNUNG: cryptsetup $ver ist zu alt (BitLocker ab 2.3)."
+  echo " WARNING: cryptsetup $ver is too old (BitLocker needs 2.3 or newer)."
 else
-  echo " cryptsetup $ver - BitLocker wird unterstuetzt."
+  echo " cryptsetup $ver - BitLocker is supported."
 fi
-echo " $plugin ist installiert. Laufwerke erscheinen unter Main."
+echo " $plugin is installed. BitLocker devices appear on the Main page."
 echo "-----------------------------------------------------------"
 echo ""
