@@ -23,7 +23,7 @@ Or copy `bitlocker-usb.plg` to the flash drive and install `/boot/bitlocker-usb.
 
 If the field empties but no install window opens, Unraid is still checking the installed plugins for updates (it starts no install while a `plugin` process runs). Wait until the *Installed Plugins* list has finished loading, then try again.
 
-Tested on Unraid 7.2.4 (cryptsetup 2.8.1).
+Tested on Unraid 7.2.4 (cryptsetup 2.8.1). The Unraid kernel has no `dm-zero`, which `cryptsetup open --type bitlk` needs; the plugin then builds the same device-mapper table itself and serves the BitLocker metadata areas from a small zero file in RAM.
 
 ## Krusader access
 
