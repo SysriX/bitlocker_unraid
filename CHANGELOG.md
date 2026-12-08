@@ -1,3 +1,7 @@
+###2026.12.08
+- Lock no longer fails with "Device or resource busy" without explanation: the plugin names the program or container that still uses the volume (e.g. Krusader with its folder still open)
+- "Unmount and lock" anyway detaches the volume inside containers too; if a program still holds it, locking completes automatically once it lets go
+
 ###2026.12.07a
 - The user interface is now in English
 - The BitLocker Devices section sits directly below Unassigned Devices on the Main page

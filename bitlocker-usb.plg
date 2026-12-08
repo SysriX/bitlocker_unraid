@@ -2,13 +2,17 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "bitlocker-usb">
 <!ENTITY author    "SysriX">
-<!ENTITY version   "2026.12.07a">
+<!ENTITY version   "2026.12.08">
 <!ENTITY launch    "Main">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/SysriX/bitlocker_unraid/main/bitlocker-usb.plg">
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="lock" min="6.12.0" support="https://github.com/SysriX/bitlocker_unraid/issues">
 
 <CHANGES>
+###2026.12.08
+- Lock no longer fails with "Device or resource busy" without explanation: the plugin names the program or container that still uses the volume (e.g. Krusader with its folder still open)
+- "Unmount and lock" anyway detaches the volume inside containers too; if a program still holds it, locking completes automatically once it lets go
+
 ###2026.12.07a
 - The user interface is now in English
 - The BitLocker Devices section sits directly below Unassigned Devices on the Main page
@@ -688,15 +692,94 @@ function blu_release_zero(string $dev): void
     @unlink(BLU_STATE_DIR . "/zero-$dev.img");
 }
 
+/**
+ * Processes that still use the unlocked volume, in any mount namespace
+ * (a container keeps its own copy of the mount while e.g. Krusader's working
+ * folder is on it). Returns [pid => "name (container X)"].
+ */
+function blu_holders(string $dev): array
+{
+    $mapper = blu_mapper_path($dev);
+    if (!file_exists($mapper)) {
+        return [];
+    }
+    [, $out] = blu_run('fuser -m ' . escapeshellarg($mapper));
+    preg_match_all('/\b(\d+)[a-zA-Z]*\b/', preg_replace('/^[^:]*:/', '', $out), $m);
+    $containers = null;
+    $holders = [];
+    foreach (array_unique($m[1]) as $pid) {
+        $pid = (int)$pid;
+        if ($pid <= 1 || $pid === getmypid()) {
+            continue;
+        }
+        $name = trim((string)@file_get_contents("/proc/$pid/comm")) ?: "PID $pid";
+        $cgroup = (string)@file_get_contents("/proc/$pid/cgroup");
+        if (preg_match('/(?:docker[-\/])([0-9a-f]{64})/', $cgroup, $c)) {
+            if ($containers === null) {
+                [, $ps] = blu_run("docker ps --no-trunc --format '{{.ID}} {{.Names}}'");
+                $containers = [];
+                foreach (preg_split('/\R/', $ps) as $line) {
+                    if (preg_match('/^([0-9a-f]{64}) (\S+)/', $line, $p)) {
+                        $containers[$p[1]] = $p[2];
+                    }
+                }
+            }
+            $name .= ' (container ' . ($containers[$c[1]] ?? substr($c[1], 0, 12)) . ')';
+        }
+        $holders[$pid] = $name;
+    }
+    return $holders;
+}
+
+function blu_busy_message(array $holders): string
+{
+    return 'BUSY:The volume is still in use by ' . implode(', ', array_unique($holders))
+        . '. Close the folder there (e.g. navigate away from /disks in Krusader) and try again.';
+}
+
+/** Detach the volume from other mount namespaces (containers) as well. */
+function blu_unmount_everywhere(string $dev): void
+{
+    $st = @stat(blu_mapper_path($dev));
+    if ($st === false) {
+        return;
+    }
+    $rdev = (int)$st['rdev'];
+    $majmin = (($rdev >> 8) & 0xfff) . ':' . (($rdev & 0xff) | (($rdev >> 12) & 0xfff00));
+    foreach (array_keys(blu_holders($dev)) as $pid) {
+        // mountinfo: id parent major:minor root mountpoint ...
+        foreach (@file("/proc/$pid/mountinfo") ?: [] as $line) {
+            $f = explode(' ', $line);
+            if (($f[2] ?? '') !== $majmin) {
+                continue;
+            }
+            $target = preg_replace_callback('/\\\\([0-7]{3})/', fn($o) => chr(octdec($o[1])), $f[4]);
+            blu_run("nsenter -t $pid -m umount -l " . escapeshellarg($target));
+        }
+    }
+}
+
 function blu_close_mapper(string $dev, bool $force): void
 {
     $mapper = blu_mapper($dev);
     [$rc, , $err] = blu_run('dmsetup remove ' . escapeshellarg($mapper));
     if ($rc !== 0) {
         if (!$force) {
+            $holders = blu_holders($dev);
+            if ($holders || stripos($err, 'busy') !== false) {
+                throw new RuntimeException($holders ? blu_busy_message($holders)
+                    : 'BUSY:The volume is still in use by another program.');
+            }
             throw new RuntimeException('Locking failed: ' . $err);
         }
-        blu_run('dmsetup remove --force ' . escapeshellarg($mapper));
+        blu_unmount_everywhere($dev);
+        blu_run('udevadm settle --timeout=5');
+        [$rc] = blu_run('dmsetup remove --retry ' . escapeshellarg($mapper));
+        if ($rc !== 0) {
+            // Still open somewhere: the kernel removes it as soon as the last user lets go.
+            blu_run('dmsetup remove --deferred ' . escapeshellarg($mapper));
+            blu_log("lock of $mapper deferred until it is no longer in use");
+        }
     }
     blu_release_zero($dev);
 }
@@ -828,6 +911,9 @@ function blu_unmount(string $dev, bool $force): void
     if ($mp === '') {
         return;
     }
+    if (!$force && ($holders = blu_holders($dev))) {
+        throw new RuntimeException(blu_busy_message($holders));
+    }
     blu_run('sync');
     [$rc, , $err] = blu_run('umount ' . escapeshellarg($mp));
     if ($rc !== 0) {
@@ -838,6 +924,9 @@ function blu_unmount(string $dev, bool $force): void
             throw new RuntimeException('Unmounting failed: ' . $err);
         }
         blu_run('umount -l ' . escapeshellarg($mp));
+    }
+    if ($force) {
+        blu_unmount_everywhere($dev);
     }
     if (strpos($mp, BLU_MOUNT_ROOT . '/') === 0) {
         @rmdir($mp);
@@ -850,6 +939,9 @@ function blu_lock(string $dev, bool $force): array
     blu_unmount($dev, $force);
     if (blu_is_open($dev)) {
         blu_close_mapper($dev, $force);
+        if (blu_is_open($dev)) {
+            return ['ok' => true, 'message' => 'Unmounted. The volume is locked automatically as soon as the last program lets go of it.'];
+        }
         blu_log("locked /dev/$dev");
     }
     blu_release_zero($dev);
